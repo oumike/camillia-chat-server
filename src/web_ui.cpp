@@ -271,7 +271,7 @@ b.onclick=async()=>{b.disabled=true;msg.textContent=' Applying…';
 try{const r=await fetch('/preset',{method:'POST',body:new URLSearchParams({id:p.id})});const t=await r.text();
 if(r.ok){form.dataset.sub=1;document.open();document.write(t);document.close();return}msg.textContent=' '+t}catch(e){msg.textContent=' Could not reach the server.'}b.disabled=false};
 info.append(b,msg)}}
-show(['#monitor','#messages'].includes(location.hash)?location.hash.slice(1):'config');status();setInterval(status,5000);fw();
+show(['#messages','#config'].includes(location.hash)?location.hash.slice(1):'monitor');status();setInterval(status,5000);fw();
 )JS";
 
 // A JSON string literal, safe inside a <script> (no "</" sequences).
