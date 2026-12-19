@@ -111,6 +111,7 @@ std::string settingsToYaml(const Settings &s, const YamlPresetMap &presets) {
     kv(y, "  ", "user", quote(s.mqttUser));
     kv(y, "  ", "password", quote(s.mqttPass));
     kv(y, "  ", "root", quote(s.mqttRoot));
+    kv(y, "  ", "globalMonitor", s.globalMonitor ? "true" : "false");
     y += "wifi:\n";
     kv(y, "  ", "ssid", quote(s.staSsid));
     kv(y, "  ", "password", quote(s.staPass));
@@ -217,6 +218,10 @@ bool settingsFromYaml(const char *text, Settings &out, const YamlPresetMap &pres
             else if (k == "user") setStr(s.mqttUser, sizeof s.mqttUser, v);
             else if (k == "password") setStr(s.mqttPass, sizeof s.mqttPass, v);
             else if (k == "root") setStr(s.mqttRoot, sizeof s.mqttRoot, v);
+            else if (k == "globalMonitor") {
+                if (v != "true" && v != "false") return bad("globalMonitor");
+                s.globalMonitor = v == "true";
+            }
         } else if (section == "wifi") {
             if (k == "ssid") setStr(s.staSsid, sizeof s.staSsid, v);
             else if (k == "password") setStr(s.staPass, sizeof s.staPass, v);

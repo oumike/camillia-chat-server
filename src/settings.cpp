@@ -30,12 +30,19 @@ void settingsDefaults(Settings &s, uint32_t nodeId) {
     s.otaAutoInstall = false;
     s.msgsPerChannel = CS_MSGS_PER_CHANNEL_DEFAULT;
     s.senderFilter = SENDER_FILTER_OFF;
+    s.globalMonitor = true;
 }
 
 bool settingsFromBlob(const uint8_t *blob, size_t len, uint8_t ver, Settings &out) {
-    if (ver == 9) {
+    if (ver == 10) {
         if (len != sizeof(Settings)) return false;
         memcpy(&out, blob, sizeof(Settings));
+        return true;
+    }
+    if (ver == 9) {
+        if (len != SETTINGS_V9_BLOB_LEN) return false;
+        settingsDefaults(out, 0);
+        memcpy(&out, blob, SETTINGS_V9_END);
         return true;
     }
     if (ver == 8) {

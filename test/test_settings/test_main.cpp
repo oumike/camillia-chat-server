@@ -24,6 +24,7 @@ void test_defaults() {
     TEST_ASSERT_EQUAL_STRING("msh/US", s.mqttRoot);
     TEST_ASSERT_EQUAL(1883, s.mqttPort);
     TEST_ASSERT_EQUAL_STRING("EST5EDT,M3.2.0,M11.1.0", s.tz);
+    TEST_ASSERT_TRUE(s.globalMonitor);
     char err[96];
     TEST_ASSERT_TRUE(settingsValidate(s, err, sizeof err));
 }
@@ -204,11 +205,11 @@ void test_blob_current_and_bad() {
     memcpy(blob, &a, sizeof blob);
     a.otaAutoInstall = true;
     memcpy(blob, &a, sizeof blob);
-    TEST_ASSERT_TRUE(settingsFromBlob(blob, sizeof blob, 9, b));
+    TEST_ASSERT_TRUE(settingsFromBlob(blob, sizeof blob, 10, b));
     TEST_ASSERT_EQUAL_STRING("Cur", b.longName);
     TEST_ASSERT_EQUAL(77, b.displayPageSec);
     TEST_ASSERT_TRUE(b.otaAutoInstall);
-    TEST_ASSERT_FALSE(settingsFromBlob(blob, sizeof blob - 1, 9, b));
+    TEST_ASSERT_FALSE(settingsFromBlob(blob, sizeof blob - 1, 10, b));
     TEST_ASSERT_FALSE(settingsFromBlob(blob, sizeof blob, 8, b));
     TEST_ASSERT_FALSE(settingsFromBlob(blob, sizeof blob, 6, b));
     TEST_ASSERT_FALSE(settingsFromBlob(blob, sizeof blob, 4, b));
@@ -241,6 +242,32 @@ void test_upgrade_v8_blob() {
     TEST_ASSERT_EQUAL(400, b.msgsPerChannel);
     TEST_ASSERT_EQUAL(SENDER_FILTER_OFF, b.senderFilter);
     TEST_ASSERT_FALSE(settingsFromBlob((const uint8_t *)&a, sizeof(Settings), 8, b));
+}
+
+void test_upgrade_v9_blob() {
+    Settings a, b;
+    settingsDefaults(a, 1);
+    strcpy(a.longName, "Nine");
+    a.senderFilter = SENDER_FILTER_NAME_KEY;
+    a.globalMonitor = false;   // not part of a v9 blob
+    memset(&b, 0xEE, sizeof b);
+    TEST_ASSERT_TRUE(settingsFromBlob((const uint8_t *)&a, SETTINGS_V9_BLOB_LEN, 9, b));
+    TEST_ASSERT_EQUAL_STRING("Nine", b.longName);
+    TEST_ASSERT_EQUAL(SENDER_FILTER_NAME_KEY, b.senderFilter);
+    TEST_ASSERT_TRUE(b.globalMonitor);
+    TEST_ASSERT_FALSE(settingsFromBlob((const uint8_t *)&a, SETTINGS_V9_BLOB_LEN - 1, 9, b));
+}
+
+void test_global_slot() {
+    Settings s;
+    settingsDefaults(s, 1);
+    s.chanCount = 3;
+    s.globalMonitor = true;
+    TEST_ASSERT_EQUAL(4, monitoredSlots(s));
+    TEST_ASSERT_EQUAL(3, globalSlot(s));
+    s.globalMonitor = false;
+    TEST_ASSERT_EQUAL(3, monitoredSlots(s));
+    TEST_ASSERT_EQUAL(-1, globalSlot(s));
 }
 
 void test_sender_filter_range() {
@@ -287,5 +314,7 @@ int main() {
     RUN_TEST(test_msgs_per_channel_range);
     RUN_TEST(test_upgrade_v8_blob);
     RUN_TEST(test_sender_filter_range);
+    RUN_TEST(test_upgrade_v9_blob);
+    RUN_TEST(test_global_slot);
     return UNITY_END();
 }

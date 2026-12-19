@@ -2,7 +2,7 @@
 #include <Preferences.h>
 #include "settings.h"
 
-static const uint8_t kSettingsVersion = 9;
+static const uint8_t kSettingsVersion = 10;
 
 bool settingsLoad(Settings &s) {
     Preferences p;

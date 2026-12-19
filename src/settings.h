@@ -49,6 +49,7 @@ struct Settings {
     bool       otaAutoInstall;       // install a newer signed release without asking
     uint16_t   msgsPerChannel;       // v8: messages kept per channel (10-1000)
     uint8_t    senderFilter;         // v9: SenderFilter
+    bool       globalMonitor;        // v10: listen to camillia-mt's Global channel
 };
 
 // The NVS layout of versions 4-6, frozen: 10 channel slots. Never edit it; it is
@@ -97,7 +98,17 @@ constexpr size_t SETTINGS_V8_END = offsetof(Settings, msgsPerChannel) + sizeof(u
 constexpr size_t SETTINGS_V8_BLOB_LEN =
     (SETTINGS_V8_END + alignof(Settings) - 1) / alignof(Settings) * alignof(Settings);
 
+// Version 9 is the current layout up to senderFilter.
+constexpr size_t SETTINGS_V9_END = offsetof(Settings, senderFilter) + sizeof(uint8_t);
+constexpr size_t SETTINGS_V9_BLOB_LEN =
+    (SETTINGS_V9_END + alignof(Settings) - 1) / alignof(Settings) * alignof(Settings);
+
 void settingsDefaults(Settings &s, uint32_t nodeId);
+
+// Message stores in use: the configured channels, then Global's when it is
+// monitored. Global's store sits at slot chanCount; -1 when not monitored.
+inline int monitoredSlots(const Settings &s) { return s.chanCount + (s.globalMonitor ? 1 : 0); }
+inline int globalSlot(const Settings &s) { return s.globalMonitor ? s.chanCount : -1; }
 // False with a human-readable reason in err if anything is out of range.
 bool settingsValidate(const Settings &s, char *err, size_t errCap);
 
@@ -105,8 +116,8 @@ bool settingsValidate(const Settings &s, char *err, size_t errCap);
 bool parseKeyBase64(const char *in, uint8_t key[32], uint8_t &len);
 void formatKeyBase64(const uint8_t *key, uint8_t len, char *out, size_t cap);
 
-// Rebuild Settings from a stored NVS blob (pure). Version 9 is the current layout;
-// 8 predates senderFilter; 7 predates msgsPerChannel; 4-6 had 10 channel slots and predate later fields
+// Rebuild Settings from a stored NVS blob (pure). Version 10 is the current layout;
+// 9 predates globalMonitor; 8 predates senderFilter; 7 predates msgsPerChannel; 4-6 had 10 channel slots and predate later fields
 // (v4: display, v5: OTA). Missing fields take their defaults.
 bool settingsFromBlob(const uint8_t *blob, size_t len, uint8_t ver, Settings &out);
 

@@ -39,6 +39,7 @@ static Settings sample() {
     PUT(s.mqttUser, "me");
     PUT(s.mqttPass, "p#ss: word\\x");
     PUT(s.mqttRoot, "msh/EU_868");
+    s.globalMonitor = false;
     PUT(s.staSsid, "Home WiFi");
     PUT(s.staPass, "secret");
     PUT(s.tz, "CET-1CEST,M3.5.0,M10.5.0/3");
@@ -195,6 +196,22 @@ void test_sender_filter_bad_value() {
     TEST_ASSERT_EQUAL(SENDER_FILTER_NAME, b.senderFilter);
 }
 
+void test_global_monitor_yaml() {
+    Settings a, b;
+    settingsDefaults(a, 1);
+    a.globalMonitor = false;
+    std::string y = settingsToYaml(a, kMap);
+    TEST_ASSERT_NOT_NULL(strstr(y.c_str(), "globalMonitor: false"));
+    settingsDefaults(b, 1);
+    char err[96] = "";
+    TEST_ASSERT_TRUE_MESSAGE(settingsFromYaml(y.c_str(), b, kMap, err, sizeof err), err);
+    TEST_ASSERT_FALSE(b.globalMonitor);
+    // A backup from before the key existed keeps the default.
+    settingsDefaults(b, 1);
+    TEST_ASSERT_TRUE_MESSAGE(settingsFromYaml("mqtt:\n  enabled: false\n", b, kMap, err, sizeof err), err);
+    TEST_ASSERT_TRUE(b.globalMonitor);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_yaml_round_trip);
@@ -208,5 +225,6 @@ int main() {
     RUN_TEST(test_messages_per_channel_roundtrip);
     RUN_TEST(test_sender_filter_roundtrip);
     RUN_TEST(test_sender_filter_bad_value);
+    RUN_TEST(test_global_monitor_yaml);
     return UNITY_END();
 }
