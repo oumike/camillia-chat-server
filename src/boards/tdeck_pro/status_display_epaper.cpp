@@ -165,7 +165,7 @@ void displayUpdate(const DisplayStatus &st) {
     // Text of every line, built first so an unchanged page costs no refresh.
     static char name[48], ids[40], wifi[40], mqtt[40], stored[40], rx[40], sig[40], air[40],
         batt[24], up[48];
-    static char chans[CS_MAX_CHANNELS][32];
+    static char chans[CS_MAX_STORES][32];
     s_epd.setFont(&FreeSansBold9pt7b);
     textFit(st.nodeName ? st.nodeName : "", name, sizeof name, kW - 8);
     s_epd.setFont(&FreeSans9pt7b);
@@ -175,7 +175,7 @@ void displayUpdate(const DisplayStatus &st) {
     snprintf(stored, sizeof stored, "Stored: %d msg%s, %d ch", st.storedMessages,
              st.storedMessages == 1 ? "" : "s", st.chanCount);
     int shownCh = 0;
-    for (int i = 0; i < st.chanCount && i < CS_MAX_CHANNELS; i++) {
+    for (int i = 0; i < st.chanCount && i < CS_MAX_STORES; i++) {
         const char *cn = st.chanName ? st.chanName(i) : nullptr;
         char raw[32];
         snprintf(raw, sizeof raw, "%s %d", cn && cn[0] ? cn : "?", st.chanCounts[i]);

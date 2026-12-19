@@ -2,11 +2,12 @@
 #include <Arduino.h>
 #include <LittleFS.h>
 #include "cs_proto.h"
+#include "global_channel.h"
 #include "node_persist.h"
 
 static uint8_t *s_buf = nullptr;
 static size_t   s_bufCap = 0;
-static uint32_t s_lastSaveMs[CS_MAX_CHANNELS] = {0};
+static uint32_t s_lastSaveMs[CS_MAX_STORES] = {0};
 static bool     s_ok = false;
 static size_t   s_psramBudget = 0;
 
@@ -19,7 +20,7 @@ static void save(ChannelStore &st, int i);
 void persistNoteFreePsram() { s_psramBudget = ESP.getFreePsram(); }
 
 bool persistFits(const Settings &s, char *err, size_t cap) {
-    const int n = s.chanCount, msgs = s.msgsPerChannel;
+    const int n = monitoredSlots(s), msgs = s.msgsPerChannel;
     const size_t file = ChannelStore::maxSerializedSize(msgs);
     // Rings, the save buffer, and the web UI's message-list buffer.
     const size_t ram = (size_t)(n + 1) * ChannelStore::ramBytes(msgs) + file + kPsramReserve;
@@ -61,30 +62,35 @@ size_t persistFileSize(int slot) {
     return f ? f.size() : 0;
 }
 
-void persistLoadAll(ChannelStore *stores, const Settings &s) {
-    for (int i = 0; i < s.chanCount; i++) {
-        uint32_t id = csp::channelId(s.ch[i].name, s.ch[i].key, s.ch[i].keyLen);
-        bool loaded = false;
-        File meta = s_ok ? LittleFS.open(path(i, ".meta"), "r") : File();
-        uint32_t savedId = 0;
-        if (meta && meta.read((uint8_t *)&savedId, 4) == 4 && savedId == id) {
-            File f = LittleFS.open(path(i, ".bin"), "r");
-            if (f) {
-                size_t n = f.read(s_buf, s_bufCap);
-                loaded = stores[i].deserialize(s_buf, n);
-            }
-        }
-        if (!loaded) stores[i].reset(esp_random());
-        Serial.printf("[cs] channel %d \"%s\": %s, %d messages, epoch %08x\n", i, s.ch[i].name,
-                      loaded ? "loaded" : "new", stores[i].count(), (unsigned)stores[i].epoch());
-        if (!loaded && s_ok) {
-            // Replace the old channel's file with the empty store BEFORE recording
-            // the new channel ID, so a restart can never pair them.
-            save(stores[i], i);
-            File m = LittleFS.open(path(i, ".meta"), "w");
-            if (m) m.write((const uint8_t *)&id, 4);
+// Loads one store, or starts it empty when its channel (id) changed.
+static void loadSlot(ChannelStore *stores, int i, const char *name, uint32_t id) {
+    bool loaded = false;
+    File meta = s_ok ? LittleFS.open(path(i, ".meta"), "r") : File();
+    uint32_t savedId = 0;
+    if (meta && meta.read((uint8_t *)&savedId, 4) == 4 && savedId == id) {
+        File f = LittleFS.open(path(i, ".bin"), "r");
+        if (f) {
+            size_t n = f.read(s_buf, s_bufCap);
+            loaded = stores[i].deserialize(s_buf, n);
         }
     }
+    if (!loaded) stores[i].reset(esp_random());
+    Serial.printf("[cs] channel %d \"%s\": %s, %d messages, epoch %08x\n", i, name,
+                  loaded ? "loaded" : "new", stores[i].count(), (unsigned)stores[i].epoch());
+    if (!loaded && s_ok) {
+        // Replace the old channel's file with the empty store BEFORE recording
+        // the new channel ID, so a restart can never pair them.
+        save(stores[i], i);
+        File m = LittleFS.open(path(i, ".meta"), "w");
+        if (m) m.write((const uint8_t *)&id, 4);
+    }
+}
+
+void persistLoadAll(ChannelStore *stores, const Settings &s) {
+    for (int i = 0; i < s.chanCount; i++)
+        loadSlot(stores, i, s.ch[i].name, csp::channelId(s.ch[i].name, s.ch[i].key, s.ch[i].keyLen));
+    const int g = globalSlot(s);
+    if (g >= 0) loadSlot(stores, g, gch::kChannelName, csp::channelId(gch::kChannelName, gch::kPsk, sizeof gch::kPsk));
 }
 
 static void save(ChannelStore &st, int i) {

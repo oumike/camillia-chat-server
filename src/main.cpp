@@ -13,6 +13,8 @@
 #include "community_preset_lines.h"
 #include "community_presets.h"
 #include "cs_server.h"
+#include "global_channel.h"
+#include "global_monitor.h"
 #include "logo_store.h"
 #include "messages_json.h"
 #include "mqtt_ingest.h"
@@ -41,7 +43,7 @@ uint8_t myDeviceRole  = 0;
 static Settings     s_settings;
 static uint32_t     s_nodeId = 0;
 static uint32_t     s_restartAtMs = 0;
-static ChannelStore s_stores[CS_MAX_CHANNELS];
+static ChannelStore s_stores[CS_MAX_STORES];
 static StoredMsg   *s_listBuf = nullptr;   // PSRAM scratch for the Messages tab
 static CsServer      s_server;
 static AirtimeBudget s_airtime;
@@ -71,6 +73,12 @@ static bool timeValid() { return time(nullptr) > 1700000000; }
 static String ipText() {
     if (WiFi.status() == WL_CONNECTED) return WiFi.localIP().toString();
     return "AP " + WiFi.softAPIP().toString();
+}
+
+// A store's name: a configured channel's, or Global's.
+static const char *slotName(int slot) {
+    if (slot >= 0 && slot < s_settings.chanCount) return s_settings.ch[slot].name;
+    return slot >= 0 && slot == globalSlot(s_settings) ? gch::kChannelName : nullptr;
 }
 
 static String apSsid() { return String("camillia-cs-") + s_settings.shortName; }
@@ -131,16 +139,19 @@ static String lastSentJson() {
 static const char *const kBattNames[] = {"absent", "external", "present"};
 
 static String statusJson() {
-    uint32_t mqttRx, mqttDec;
+    uint32_t mqttRx, mqttDec, globalRx, globalDec;
     mqttCounters(mqttRx, mqttDec);
+    globalCounters(globalRx, globalDec);
     String j = "{\"node\":\"" + String(s_settings.longName) + "\",\"nodeId\":\"!" +
                String(s_nodeId, HEX) + "\",\"ip\":\"" + ipText() + "\",\"uptimeSec\":" +
                String(millis() / 1000) + ",\"clockSet\":" + (timeValid() ? "true" : "false") + ",\"batteryV\":" + String(batteryVolts(), 2) + ",\"batteryPct\":" + String(batteryPercentFromVolts(batteryVolts())) + ",\"battery\":\"" + kBattNames[batteryStateFromVolts(batteryVolts())] + "\"" + ",\"mqtt\":\"" + mqttState() + "\",\"mqttEnvelopes\":" + String(mqttRx) +
-               ",\"mqttDecrypted\":" + String(mqttDec) + ",\"mqttDropped\":" + mqttDiagJson() + ",\"lastSent\":" + lastSentJson() +
+               ",\"mqttDecrypted\":" + String(mqttDec) + ",\"mqttDropped\":" + mqttDiagJson() + ",\"global\":{\"state\":\"" + globalState() +
+               "\",\"received\":" + String(globalRx) + ",\"decrypted\":" + String(globalDec) +
+               "},\"lastSent\":" + lastSentJson() +
                ",\"channels\":[";
-    for (int i = 0; i < s_settings.chanCount; i++) {
+    for (int i = 0; i < monitoredSlots(s_settings); i++) {
         if (i) j += ",";
-        j += "{\"name\":\"" + String(s_settings.ch[i].name) + "\",\"messages\":" +
+        j += "{\"name\":\"" + String(slotName(i)) + "\",\"messages\":" +
              String(s_stores[i].count()) + ",\"headSeq\":" + String(s_stores[i].headSeq()) + "}";
     }
     j += "]}";
@@ -163,7 +174,7 @@ static void listMessages(int slot, const std::function<void(const char *)> &emit
 
 static String storageJson() {
     String j = "{\"channels\":[";
-    for (int i = 0; i < s_settings.chanCount; i++) {
+    for (int i = 0; i < monitoredSlots(s_settings); i++) {
         const ChannelStore &st = s_stores[i];
         StoredMsg first{}, last{};
         if (st.count()) {
@@ -171,7 +182,7 @@ static String storageJson() {
             st.copyAfter(st.headSeq() - 1, &last, 1);
         }
         if (i) j += ",";
-        j += "{\"name\":\"" + String(s_settings.ch[i].name) + "\",\"count\":" + String(st.count()) +
+        j += "{\"name\":\"" + String(slotName(i)) + "\",\"count\":" + String(st.count()) +
              ",\"capacity\":" + String(st.capacity()) + ",\"oldestUnix\":" + String(first.rxUnix) +
              ",\"newestUnix\":" + String(last.rxUnix) + ",\"textBytes\":" + String(st.textBytes()) +
              ",\"ramBytes\":" + String(st.ramBytes()) + ",\"fileBytes\":" + String(persistFileSize(i)) + "}";
@@ -185,12 +196,12 @@ static String storageJson() {
 }
 
 static void clearMessages(int slot) {
-    for (int i = 0; i < s_settings.chanCount; i++) {
+    for (int i = 0; i < monitoredSlots(s_settings); i++) {
         if (slot != -1 && slot != i) continue;
-        s_server.clearSlot(i);
+        if (i < s_settings.chanCount) s_server.clearSlot(i);   // Global is never served
         s_stores[i].reset(esp_random());   // new epoch: nodes' cursors fall back cleanly
         persistSaveNow(s_stores[i], i);
-        Serial.printf("[cs] cleared channel %d \"%s\", new epoch %08x\n", i, s_settings.ch[i].name,
+        Serial.printf("[cs] cleared channel %d \"%s\", new epoch %08x\n", i, slotName(i),
                       (unsigned)s_stores[i].epoch());
     }
 }
@@ -628,6 +639,32 @@ static void ingest(const MeshPacket &pkt, MsgSource source) {
                   (unsigned)pkt.hdr.id, source == SRC_MQTT ? "mqtt" : "lora", added ? "stored" : "duplicate");
 }
 
+// A packet from Global (global_monitor.cpp). Only stored, never answered:
+// nothing goes back to Global or out on the radio because of it.
+static void ingestGlobal(const MeshPacket &pkt) {
+    const int slot = globalSlot(s_settings);
+    if (slot < 0 || pkt.hdr.from == s_nodeId) return;
+    if (pkt.portnum == NODEINFO_APP) {
+        UserInfo u;
+        if (decodeUser(pkt.payload, pkt.payloadLen, u)) {
+            s_names.update(pkt.hdr.from, u.longName, u.shortName, millis());
+            if (u.hasPubKey) s_peerKeys.update(pkt.hdr.from, u.pubKey, millis());
+        }
+        return;
+    }
+    if (pkt.portnum != TEXT_MESSAGE_APP || pkt.hdr.to != 0xFFFFFFFF) return;
+    if (!senderAllowed(s_settings.senderFilter, s_names, s_peerKeys, pkt.hdr.from)) {
+        Serial.printf("[cs] text Global from !%08x id %08x: dropped (unidentified)\n", (unsigned)pkt.hdr.from,
+                      (unsigned)pkt.hdr.id);
+        return;
+    }
+    time_t now = time(nullptr);
+    bool added = s_stores[slot].add(pkt.hdr.from, pkt.hdr.id, (const char *)pkt.payload, pkt.payloadLen,
+                                    timeValid() ? (uint32_t)now : 0, millis() / 1000, SRC_MQTT);
+    Serial.printf("[cs] text Global from !%08x id %08x: %s\n", (unsigned)pkt.hdr.from, (unsigned)pkt.hdr.id,
+                  added ? "stored" : "duplicate");
+}
+
 void setup() {
     boardEarlyInit();
     Serial.begin(115200);
@@ -658,7 +695,7 @@ void setup() {
     static_assert(CS_MAX_CHANNELS == SETTINGS_MAX_CHANNELS, "store and settings channel limits differ");
     // Only configured channels get a ring (~224 bytes of PSRAM per message).
     persistNoteFreePsram();
-    for (int i = 0; i < s_settings.chanCount; i++) {
+    for (int i = 0; i < monitoredSlots(s_settings); i++) {
         if (!s_stores[i].begin(ps_malloc, randomU32, s_settings.msgsPerChannel))
             Serial.printf("[cs] store %d: no PSRAM\n", i);
     }
@@ -669,6 +706,7 @@ void setup() {
     radioSetPeerKeys([](uint32_t id) { return s_peerKeys.find(id); }, onPkiNoKey);
     radioBegin(s_settings, s_nodeId);
     mqttBegin(s_settings, s_nodeId, [](const MeshPacket &p) { ingest(p, SRC_MQTT); });
+    globalBegin(s_settings, s_nodeId, ingestGlobal);
     serverBegin();
     identityBegin(s_settings, s_nodeId);
 }
@@ -696,8 +734,9 @@ void loop() {
     serveLoop(nowMs);
     batteryLoop(nowMs);
     mqttLoop(nowMs);
+    globalLoop(nowMs);
 
-    persistMaybeSave(s_stores, s_settings.chanCount, nowMs);
+    persistMaybeSave(s_stores, monitoredSlots(s_settings), nowMs);
     nodePersistMaybeSave(s_names, s_peerKeys, nowMs);
     identityLoop(nowMs);
 
@@ -706,7 +745,7 @@ void loop() {
     st.nodeName = s_settings.longName;
     snprintf(st.ip, sizeof st.ip, "%s", ipText().c_str());
     st.mqtt = mqttState();
-    for (int i = 0; i < s_settings.chanCount; i++) st.storedMessages += s_stores[i].count();
+    for (int i = 0; i < monitoredSlots(s_settings); i++) st.storedMessages += s_stores[i].count();
     st.battState = batteryStateFromVolts(batteryVolts());
     st.battPct = batteryPercentFromVolts(batteryVolts());
     st.settings = &s_settings;
@@ -721,9 +760,9 @@ void loop() {
     st.lastSnr = s_lastSnr;
     st.airtimePct = 100.0f * s_airtime.usedMs(nowMs) / AirtimeBudget::WINDOW_MS;
     st.dutyLimitPct = s_dutyLimitPct;
-    st.chanCount = s_settings.chanCount;
+    st.chanCount = monitoredSlots(s_settings);
     st.chanCapacity = s_settings.msgsPerChannel;
-    for (int i = 0; i < s_settings.chanCount; i++) st.chanCounts[i] = s_stores[i].count();
+    for (int i = 0; i < st.chanCount; i++) st.chanCounts[i] = s_stores[i].count();
     {
         // Flash usage walks the filesystem: refresh every 10 s at most.
         static uint32_t flashAtMs = 0, flashUsedKB = 0, flashTotalKB = 0;
@@ -741,18 +780,16 @@ void loop() {
     }
     st.psramFreeKB = (uint32_t)(ESP.getFreePsram() / 1024);
     st.newestMessages = [](StoredMsg *out, int8_t *slots, int max) {
-        return newestAcross(s_stores, s_settings.chanCount, out, slots, max);
+        return newestAcross(s_stores, monitoredSlots(s_settings), out, slots, max);
     };
     st.newestActivity = [](ActivityEntry *out, int max) { return s_activity.copyNewest(out, max); };
-    st.chanName = [](int slot) -> const char * {
-        return slot >= 0 && slot < s_settings.chanCount ? s_settings.ch[slot].name : nullptr;
-    };
+    st.chanName = [](int slot) -> const char * { return slotName(slot); };
     st.names = &s_names;
     displayUpdate(st);
 
     if (s_restartAtMs && (int32_t)(nowMs - s_restartAtMs) >= 0) {
         // Don't lose messages heard since the last scheduled save.
-        for (int i = 0; i < s_settings.chanCount; i++)
+        for (int i = 0; i < monitoredSlots(s_settings); i++)
             if (s_stores[i].dirty()) persistSaveNow(s_stores[i], i);
         nodePersistSaveNow(s_names, s_peerKeys);
         ESP.restart();

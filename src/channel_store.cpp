@@ -190,11 +190,11 @@ bool isNewer(const StoredMsg &a, const StoredMsg &b) {
 }  // namespace
 
 int newestAcross(const ChannelStore *stores, int count, StoredMsg *out, int8_t *slots, int max) {
-    if (count > CS_MAX_CHANNELS) count = CS_MAX_CHANNELS;
-    // Static: 20 heads are ~4.5 KB, too much for the loop task's stack. Only
+    if (count > CS_MAX_STORES) count = CS_MAX_STORES;
+    // Static: 21 heads are ~4.5 KB, too much for the loop task's stack. Only
     // the main loop calls this.
-    static StoredMsg heads[CS_MAX_CHANNELS];
-    bool live[CS_MAX_CHANNELS];
+    static StoredMsg heads[CS_MAX_STORES];
+    bool live[CS_MAX_STORES];
     for (int i = 0; i < count; i++) {
         live[i] = stores[i].count() > 0 && stores[i].copyBefore(0xFFFFFFFFu, &heads[i]);
     }

@@ -28,7 +28,7 @@ struct DisplayStatus {
     float       airtimePct;
     uint8_t     dutyLimitPct;
     int         chanCount;
-    int         chanCounts[CS_MAX_CHANNELS];
+    int         chanCounts[CS_MAX_STORES];
     int         chanCapacity;   // messages kept per channel
     uint32_t    flashUsedKB, flashTotalKB, psramFreeKB;
     // Newest-first copies for pages 2 and 3; only called when the page is shown.

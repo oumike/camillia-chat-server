@@ -4,6 +4,8 @@
 #include <stdint.h>
 
 constexpr int CS_MAX_CHANNELS     = 20;
+// Stores: every configured channel, plus Global's when it is monitored.
+constexpr int CS_MAX_STORES       = CS_MAX_CHANNELS + 1;
 // Messages kept per channel: set at boot from Settings::msgsPerChannel.
 constexpr int CS_MSGS_PER_CHANNEL_MIN     = 10;
 constexpr int CS_MSGS_PER_CHANNEL_MAX     = 1000;

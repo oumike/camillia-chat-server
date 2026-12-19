@@ -497,7 +497,7 @@ void fillHealth(const DisplayStatus &st) {
     const int kSlots = L.chanRows * L.chanCols;
     const bool overflow = st.chanCount > kSlots;
     const int shown = overflow ? kSlots - 1 : st.chanCount;
-    int order[CS_MAX_CHANNELS];
+    int order[CS_MAX_STORES];
     for (int i = 0; i < st.chanCount; i++) order[i] = i;
     if (overflow) {
         for (int i = 1; i < st.chanCount; i++)

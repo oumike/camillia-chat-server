@@ -182,6 +182,7 @@ function overview(s){const last=s.lastSent==null?'never':typeof s.lastSent=='num
 $('ov').replaceChildren(stat('Uptime',dur(s.uptimeSec),s.clockSet?'clock set':'clock not set'),
 stat('Network',s.ip,s.ip.startsWith('AP ')?'config access point':'home WiFi'),
 stat('MQTT',s.mqtt,s.mqttEnvelopes+' received \u00b7 '+s.mqttDecrypted+' decrypted'),
+stat('Global',s.global.state,s.global.state=='off'?'not monitored':s.global.received+' received \u00b7 '+s.global.decrypted+' decrypted'),
 stat('Battery',s.battery=='absent'?'none':s.battery=='external'?'USB':s.batteryPct+'%',s.battery=='present'?s.batteryV.toFixed(2)+' V':'',s.battery=='present'?s.batteryPct:undefined),
 stat('Last reply sent',last))}
 async function stats(){try{const st=await (await fetch('/storage')).json();const cards=[];let total=0,cap=0,ram=0,text=0,file=0;
@@ -422,7 +423,12 @@ static String renderPage(const Settings &c, const char *error) {
     h += textInput("Username", "mqttUser", c.mqttUser, 31);
     h += textInput("Password", "mqttPass", c.mqttPass, 63, "password");
     h += textInput("Topic root", "mqttRoot", c.mqttRoot, 47);
-    h += F("</div></div>");
+    h += F("</div>");
+    h += toggle("Monitor Global", "globalOn", c.globalMonitor,
+                "Store camillia-mt's internet Global chat. Listen only: the server never sends to Global, "
+                "and Global messages are not served to nodes over LoRa. Needs internet; independent of the "
+                "broker above");
+    h += F("</div>");
 
     h += F("<div class=\"card\"><h2><span class=\"ico\">&#9788;</span>Display</h2>"
            "<p class=\"sub\">Used by the colour touchscreen builds (V4 expansion, Wio Tracker L2).</p><div class=\"grid\">");
@@ -478,6 +484,7 @@ static String renderPage(const Settings &c, const char *error) {
     for (int i = 0; i < c.chanCount; i++) {
         h += String("<option value=\"") + i + "\">" + esc(c.ch[i].name) + "</option>";
     }
+    if (globalSlot(c) >= 0) h += String("<option value=\"") + globalSlot(c) + "\">Global</option>";
     h += F("</select></label><button id=\"refresh\" type=\"button\" class=\"btn\">Refresh</button>"
            "<button id=\"clear1\" type=\"button\" class=\"btn danger\">Clear channel</button>"
            "<button id=\"clearAll\" type=\"button\" class=\"btn danger\">Clear all</button></div>"
@@ -525,6 +532,7 @@ static void handleSave() {
     n.msgsPerChannel = (uint16_t)constrain(s_server.arg("msgCap").toInt(), 0, 65535);
     n.senderFilter = (uint8_t)constrain(s_server.arg("senderFilter").toInt(), 0, 255);
     n.mqttEnabled = s_server.hasArg("mqttOn");
+    n.globalMonitor = s_server.hasArg("globalOn");
     copyArg("mqttHost", n.mqttHost, sizeof n.mqttHost);
     n.mqttPort = (uint16_t)s_server.arg("mqttPort").toInt();
     copyArg("mqttUser", n.mqttUser, sizeof n.mqttUser);
@@ -604,7 +612,7 @@ static void handlePreset() {
 
 static void handleMessages() {
     int slot = s_server.arg("ch").toInt();
-    if (slot < 0 || slot >= s_cfg->chanCount || !s_listMessages) {
+    if (slot < 0 || slot >= monitoredSlots(*s_cfg) || !s_listMessages) {
         s_server.send(200, "application/json", "[]");
         return;
     }
@@ -626,7 +634,7 @@ static void handleMessages() {
 static void handleClear() {
     String ch = s_server.arg("ch");
     int slot = ch == "all" ? -1 : ch.toInt();
-    if (!s_clearMessages || (ch != "all" && (ch.isEmpty() || slot < 0 || slot >= s_cfg->chanCount))) {
+    if (!s_clearMessages || (ch != "all" && (ch.isEmpty() || slot < 0 || slot >= monitoredSlots(*s_cfg)))) {
         s_server.send(400, "application/json", "{\"ok\":false}");
         return;
     }
