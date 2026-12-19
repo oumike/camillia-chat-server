@@ -78,6 +78,20 @@ camillia-mt-web's `src/customize.js` by `node tools/gen_community_presets.mjs`,
 so the server offers the same list as the web flasher and camillia-mt. Re-run it
 when that list changes.
 
+## Global monitoring
+
+Global is camillia-mt's internet chat channel. The server can keep a copy of
+it: with **Monitor Global** on (MQTT card, or `mqtt.globalMonitor` in the YAML
+config; on by default), it listens to Global over its home-network internet
+connection and stores the text messages in their own history, separate from
+the configured channels.
+
+It only listens. The server never sends anything to Global, and it does not
+serve Global history to nodes over LoRa. Global messages show up in the web
+page's Messages list (pick **Global**), in the Storage counts and on the
+device's screen. The sender filter applies to them as well. Needs a working
+home WiFi connection; the MQTT broker setting above is not used for Global.
+
 ## Customize from the web flasher
 
 The flasher's **Flash and Customize** on the chat server's page sets the radio,
