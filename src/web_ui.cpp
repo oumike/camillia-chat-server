@@ -194,7 +194,7 @@ cards.push(stat('Flash',Math.round(st.flash.usedKB)+' KB','of '+Math.round(st.fl
 cards.push(stat('PSRAM free',Math.round(st.psram.freeKB)+' KB','of '+Math.round(st.psram.totalKB)+' KB'));
 $('stats').replaceChildren(...cards)}catch(e){}}
 function when(m){if(m.rxUnix)return new Date(m.rxUnix*1000).toLocaleString();if(m.ageSec===null)return'before last restart';return dur(m.ageSec)+' ago'}
-async function load(){stats();const l=$('list');if(!$('ch').options.length){l.replaceChildren(el('div','empty','No channels configured'));return}
+async function load(){const l=$('list');if(!$('ch').options.length){l.replaceChildren(el('div','empty','No channels configured'));return}
 try{const ms=await (await fetch('/messages?ch='+$('ch').value)).json();
 $('count').textContent=ms.length+' stored message'+(ms.length==1?'':'s')+', newest first';
 if(!ms.length){l.replaceChildren(el('div','empty','No messages on this channel yet'));return}
@@ -202,10 +202,10 @@ l.replaceChildren(...ms.map(m=>{const d=el('div','msg'),meta=el('div','meta');
 meta.append(el('b','',m.from),el('span','',when(m)),el('span','tag '+(m.source=='mqtt'?'warn':'ok'),m.source.toUpperCase()),el('span','','#'+m.seq));
 d.append(meta,el('div','txt',m.text));return d}))}catch(e){$('count').textContent='Could not load messages'}}
 async function clr(ch,what){if(!confirm('Delete all stored messages on '+what+'? Nodes will no longer be able to catch up on them.'))return;
-await fetch('/clear',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'ch='+ch});load();status()}
+await fetch('/clear',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'ch='+ch});load();stats();status()}
 function show(tab){for(const b of document.querySelectorAll('nav.tabs button'))b.classList.toggle('on',b.dataset.tab==tab);
-$('tabConfig').hidden=tab!='config';$('tabMonitor').hidden=tab!='monitor';$('savebar').hidden=tab!='config';
-if(tab=='monitor'){load();if(last.node)overview(last)}history.replaceState(null,'','#'+tab)}
+$('tabConfig').hidden=tab!='config';$('tabMonitor').hidden=tab!='monitor';$('tabMessages').hidden=tab!='messages';$('savebar').hidden=tab!='config';
+if(tab=='monitor'){stats();if(last.node)overview(last)}if(tab=='messages')load();history.replaceState(null,'','#'+tab)}
 for(const b of document.querySelectorAll('nav.tabs button'))b.onclick=()=>show(b.dataset.tab);
 $('ch').onchange=load;$('refresh').onclick=load;
 $('clear1').onclick=()=>$('ch').value!==''&&clr($('ch').value,'#'+$('ch').selectedOptions[0].text);
@@ -253,7 +253,7 @@ setTimeout(fw,busy?1000:10000)}catch(e){setTimeout(fw,5000)}}
 async function fwPost(p){await fetch(p,{method:'POST'});setTimeout(fw,300)}
 $('fwCheck').onclick=()=>fwPost('/ota/check');
 $('fwInstall').onclick=()=>{if(confirm('Install '+$('fwLatest').textContent+'? The server restarts when it is done.'))fwPost('/ota/install')};
-setInterval(()=>{if(!$('tabMonitor').hidden)load()},15000);
+setInterval(()=>{if(!$('tabMonitor').hidden)stats();if(!$('tabMessages').hidden)load()},15000);
 {const cp=$('cp'),info=$('cpInfo');const groups={};
 for(const p of CP){const g=groups[p.area]||(groups[p.area]=el('optgroup'));g.label=p.area;const o=el('option','',p.label+(p.problem?' — '+p.problem:''));o.value=p.id;o.disabled=!!p.problem;g.append(o)}
 cp.append(...Object.values(groups));
@@ -271,7 +271,7 @@ b.onclick=async()=>{b.disabled=true;msg.textContent=' Applying…';
 try{const r=await fetch('/preset',{method:'POST',body:new URLSearchParams({id:p.id})});const t=await r.text();
 if(r.ok){form.dataset.sub=1;document.open();document.write(t);document.close();return}msg.textContent=' '+t}catch(e){msg.textContent=' Could not reach the server.'}b.disabled=false};
 info.append(b,msg)}}
-show(location.hash=='#monitor'||location.hash=='#messages'?'monitor':'config');status();setInterval(status,5000);fw();
+show(['#monitor','#messages'].includes(location.hash)?location.hash.slice(1):'config');status();setInterval(status,5000);fw();
 )JS";
 
 // A JSON string literal, safe inside a <script> (no "</" sequences).
@@ -335,8 +335,9 @@ static String renderPage(const Settings &c, const char *error) {
            "<span class=\"pill\" id=\"pMqtt\"><i></i><span>MQTT</span></span>"
            "<span class=\"pill\" id=\"pBatt\"><i></i><span>Battery</span></span>"
            "<span class=\"pill\" id=\"pVer\"><i></i><span></span></span></div></div>"
-           "<nav class=\"tabs\"><button data-tab=\"config\">Config</button>"
-           "<button data-tab=\"monitor\">System Monitor</button></nav></div></header>"
+           "<nav class=\"tabs\"><button data-tab=\"monitor\">System Monitor</button>"
+           "<button data-tab=\"messages\">Messages</button>"
+           "<button data-tab=\"config\">Config</button></nav></div></header>"
            "<main class=\"wrap\"><section id=\"tabConfig\">");
     if (error && error[0]) h += String("<p class=\"err\">") + esc(error) + "</p>";
     h += F("<form method=\"post\" action=\"/save\" id=\"cfg\">");
@@ -478,8 +479,8 @@ static String renderPage(const Settings &c, const char *error) {
            "<div class=\"stats\" id=\"ov\"></div>"
            "<details><summary>Raw status JSON</summary><pre id=\"raw\">loading&hellip;</pre></details></div>"
            "<div class=\"card\"><h2><span class=\"ico\">&#9636;</span>Storage</h2><p class=\"sub\">Messages kept for nodes to catch up on.</p>"
-           "<div class=\"stats\" id=\"stats\"></div></div>"
-           "<div class=\"card\"><h2><span class=\"ico\">&#9993;</span>Messages</h2>"
+           "<div class=\"stats\" id=\"stats\"></div></div></section>"
+           "<section id=\"tabMessages\" hidden><div class=\"card\"><h2><span class=\"ico\">&#9993;</span>Messages</h2>"
            "<div class=\"toolbar\"><label class=\"field\"><span>Channel</span><select id=\"ch\">");
     for (int i = 0; i < c.chanCount; i++) {
         h += String("<option value=\"") + i + "\">" + esc(c.ch[i].name) + "</option>";
