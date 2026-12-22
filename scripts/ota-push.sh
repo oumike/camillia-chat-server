@@ -59,6 +59,15 @@ echo "Node runs v$(json_field current <<<"$ota") (${ENV_NAME})."
 
 base=$(tr -d '[:space:]' < VERSION)
 base=${base#v}
+# A dev build older than a release on the node would be replaced by auto-install.
+for rel in "$(json_field current <<<"$ota")" "$(json_field latest <<<"$ota")"; do
+    rel=${rel#v}
+    rel=${rel%%[+-]*}
+    if [[ -n "$rel" && "$(printf '%s\n%s\n' "$rel" "$base" | sort -V | head -1)" != "$rel" ]]; then
+        echo "Error: VERSION is v${base} but the node knows v${rel}. Pull the latest release commit first." >&2
+        exit 1
+    fi
+done
 label="${base}+dev.$(git rev-parse --short HEAD)"
 # Uncommitted builds get a timestamp so each push is told apart from the last.
 if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then label+=".dirty.$(date +%m%d%H%M%S)"; fi
