@@ -36,6 +36,7 @@ enum class ReqEvent : uint8_t {
     Dropped,    // queue full: from, slot; never served
     Started,    // first packet about to be built: packets, msgs, more
     Cleared,    // its channel was cleared while waiting or sending
+    Discovered, // from sent a DISCOVER: mask = the slots it will be announced (bit per slot)
 };
 struct ReqEventInfo {
     ReqEvent kind;
@@ -45,6 +46,7 @@ struct ReqEventInfo {
     uint32_t replaces = 0;
     int      packets = 0, msgs = 0;
     bool     more = false;
+    uint32_t mask = 0;
 };
 
 struct ServerConfig {

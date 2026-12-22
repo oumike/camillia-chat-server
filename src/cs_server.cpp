@@ -109,6 +109,15 @@ void CsServer::onPacket(uint32_t from, uint32_t to, uint32_t packetId, int chanS
         a.to = from;
         a.hops = hopsTravelled;
         if (!decodeDiscover(payload, len, a.ids, a.n, a.hasList)) return;
+        if (_cfg.onRequest) {
+            Announce ann;
+            buildAnnounce(a, ann);
+            ReqEventInfo e{ReqEvent::Discovered, 0, from};
+            for (int k = 0; k < ann.count; k++)
+                for (int i = 0; i < _chanCount; i++)
+                    if (_chanIds[i] == ann.ch[k].id) { e.mask |= 1UL << i; break; }
+            emit(e);
+        }
         for (int i = 0; i < _annLen; i++) {
             if (_ann[i].to == from) { _ann[i] = a; return; }   // newest list wins
         }

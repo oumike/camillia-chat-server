@@ -537,6 +537,23 @@ void test_request_event_dropped_when_queue_full() {
     TEST_ASSERT_EQUAL(2, dropped);
 }
 
+void test_discover_event_names_shared_slots() {
+    Rig rig(0, 5);
+    ServerConfig cfg;
+    cfg.myNodeId = ME;
+    s_evN = 0;
+    cfg.onRequest = [](const ReqEventInfo &e) { if (s_evN < 16) s_ev[s_evN++] = e; };
+    rig.server.begin(cfg, rig.stores, rig.ids, rig.names, 2);
+    const uint32_t mine[] = {0x99999999, 0x22222222};
+    rig.discover(0xC0FFEE, 1, 0xFFFFFFFF, 0, mine, 2);
+    rig.discover(0xBEEF, 1);                       // no list: every announced slot
+    TEST_ASSERT_EQUAL(2, s_evN);
+    TEST_ASSERT_TRUE(s_ev[0].kind == ReqEvent::Discovered);
+    TEST_ASSERT_EQUAL_HEX32(0xC0FFEE, s_ev[0].from);
+    TEST_ASSERT_EQUAL_HEX32(0x2, s_ev[0].mask);
+    TEST_ASSERT_EQUAL_HEX32(0x3, s_ev[1].mask);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_since_uses_cursor_when_epoch_matches);
@@ -572,5 +589,6 @@ int main() {
     RUN_TEST(test_before_serve_called_before_first_packet);
     RUN_TEST(test_request_events_follow_a_transfer);
     RUN_TEST(test_request_event_dropped_when_queue_full);
+    RUN_TEST(test_discover_event_names_shared_slots);
     return UNITY_END();
 }

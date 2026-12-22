@@ -201,22 +201,24 @@ stat('RAM for messages',kb(ram),kb(text)+' of message text',100*text/Math.max(ra
 cards.push(stat('Flash',Math.round(st.flash.usedKB)+' KB','of '+Math.round(st.flash.totalKB)+' KB \u00b7 '+kb(file)+' messages',100*st.flash.usedKB/Math.max(st.flash.totalKB,1)));
 cards.push(stat('PSRAM free',Math.round(st.psram.freeKB)+' KB','of '+Math.round(st.psram.totalKB)+' KB'));
 $('stats').replaceChildren(...cards)}catch(e){}}
-const RQ={waiting:['','Waiting'],sending:['','Sending'],done:['ok','Done'],failed:['bad','Send failed'],
-replaced:['warn','Replaced by newer request'],cleared:['warn','Channel cleared'],dropped:['bad','Queue full']};
+const RQ={waiting:['','Waiting'],sending:['','Sending'],between:['','Waiting for next channel'],done:['ok','Done'],
+stopped:['warn','Stopped before finishing'],failed:['bad','Send failed'],cleared:['warn','Channel cleared'],dropped:['bad','Queue full']};
 function reqRow(r,up,note){const d=el('div','req'),p=el('div','pie'),b=el('div'),who=el('div','who'),[cls,lbl]=RQ[r.state]||['',r.state];
-const pct=r.packets?100*r.sent/r.packets:0;p.style.setProperty('--p',pct);
-p.classList.add(r.state=='done'?'done':r.state=='waiting'?'wait':r.state=='sending'?'run':'stop');
-p.title=r.packets?r.sent+' of '+r.packets+' packets sent':lbl;
+const pct=r.total?100*r.done/r.total:0;p.style.setProperty('--p',pct);
+p.classList.add(r.state=='done'?'done':r.state=='waiting'?'wait':r.state=='sending'||r.state=='between'?'run':'stop');
+p.title=r.chans.map(c=>(c.d?'\u2713 ':'\u2022 ')+'#'+c.n).join('\n')||lbl;
 who.append(el('b','',r.node||r.nodeId),el('span','tag '+cls,note||lbl));
-const at=r.rxUnix?new Date(r.rxUnix*1000).toLocaleString():dur(Math.max(0,up-r.rxUptime))+' ago';
-const bits=[r.ch?'#'+r.ch:'',at];
-if(r.packets)bits.push(r.sent+' / '+r.packets+' packets'+(r.failed?' ('+r.failed+' failed)':''),r.msgs+' message'+(r.msgs==1?'':'s')+(r.more?', more waiting':''));
+const at=r.startUnix?new Date(r.startUnix*1000).toLocaleString():dur(Math.max(0,up-r.startUptime))+' ago';
+const bits=[at,r.done+' of '+r.total+' channel'+(r.total==1?'':'s')];
+if(r.ch)bits.push('#'+r.ch+(r.state=='sending'?' '+r.sent+' / '+r.packets+' packets':''));
+if(r.msgs)bits.push(r.msgs+' message'+(r.msgs==1?'':'s'));
+if(r.failed)bits.push(r.failed+' packet'+(r.failed==1?'':'s')+' failed');
 if(r.node&&r.node!=r.nodeId)bits.push(r.nodeId);
-b.append(who,el('div','meta',bits.filter(x=>x).join(' \u00b7 ')));d.append(p,b);return d}
+b.append(who,el('div','meta',bits.join(' \u00b7 ')));d.append(p,b);return d}
 async function reqs(){try{const q=await (await fetch('/requests')).json();let w=0;
 $('reqHeld').hidden=!q.airtimeHeld;
-$('reqActive').replaceChildren(...(q.active.length?q.active.map(r=>reqRow(r,q.uptimeSec,r.state=='waiting'?'Waiting, #'+(++w)+' in line':null)):[el('div','empty','No requests being served')]));
-$('reqHist').replaceChildren(...(q.history.length?q.history.map(r=>reqRow(r,q.uptimeSec)):[el('div','empty','No requests since the server started')]))}catch(e){}}
+$('reqActive').replaceChildren(...(q.active.length?q.active.map(r=>reqRow(r,q.uptimeSec,r.state=='waiting'?'Waiting, #'+(++w)+' in line':null)):[el('div','empty','No nodes catching up')]));
+$('reqHist').replaceChildren(...(q.history.length?q.history.map(r=>reqRow(r,q.uptimeSec)):[el('div','empty','No catch-ups since the server started')]))}catch(e){}}
 function when(m){if(m.rxUnix)return new Date(m.rxUnix*1000).toLocaleString();if(m.ageSec===null)return'before last restart';return dur(m.ageSec)+' ago'}
 async function load(){const l=$('list');if(!$('ch').options.length){l.replaceChildren(el('div','empty','No channels configured'));return}
 try{const ms=await (await fetch('/messages?ch='+$('ch').value)).json();
@@ -504,7 +506,8 @@ static String renderPage(const Settings &c, const char *error) {
            "<div class=\"stats\" id=\"ov\"></div>"
            "<details><summary>Raw status JSON</summary><pre id=\"raw\">loading&hellip;</pre></details></div>"
            "<div class=\"card\"><h2><span class=\"ico\">&#8645;</span>Requests</h2><p class=\"sub\">Nodes catching up on "
-           "messages. Live, every 2 seconds; history clears on restart.</p>"
+           "messages, one row per catch-up; the wheel fills as each channel completes. Live, every 2 seconds; "
+           "history clears on restart.</p>"
            "<p class=\"err\" id=\"reqHeld\" hidden>Replies are held: the airtime limit is reached.</p>"
            "<h3 class=\"sec\">Active</h3><div class=\"reqs\" id=\"reqActive\"></div>"
            "<h3 class=\"sec\">Last 50</h3><div class=\"reqs\" id=\"reqHist\"></div></div>"

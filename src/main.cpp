@@ -206,36 +206,42 @@ static void onRequestEvent(const ReqEventInfo &e) {
     case ReqEvent::Queued:  s_requests.queued(e.id, e.from, e.slot, e.replaces, nowUnix, up); break;
     case ReqEvent::Dropped:
         s_requests.queued(e.id, e.from, e.slot, 0, nowUnix, up);
-        s_requests.ended(e.id, REQ_DROPPED, nowUnix, up);
+        s_requests.ended(e.id, RND_DROPPED, nowUnix, up);
         break;
     case ReqEvent::Started: s_requests.started(e.id, e.packets, e.msgs, e.more, nowUnix, up); break;
-    case ReqEvent::Cleared: s_requests.ended(e.id, REQ_CLEARED, nowUnix, up); break;
+    case ReqEvent::Cleared: s_requests.ended(e.id, RND_CLEARED, nowUnix, up); break;
+    case ReqEvent::Discovered: s_requests.discovered(e.from, e.mask); break;
     }
 }
 
-static void appendRequest(String &j, const RequestEntry &e, bool &first) {
-    char name[32], json[400];
+static void appendRound(String &j, const RoundEntry &e, const char *const *slotNames, int nSlots, bool &first) {
+    char name[32];
+    static char json[1024];
     s_names.displayName(e.node, name, sizeof name);
-    const char *ch = e.slot >= 0 && e.slot < monitoredSlots(s_settings) ? slotName(e.slot) : "";
-    if (!requestJson(e, name, ch, json, sizeof json)) return;
+    if (!roundJson(e, name, slotNames, nSlots, json, sizeof json)) return;
     if (!first) j += ",";
     first = false;
     j += json;
 }
 
-// GET /requests: the System Monitor's Requests card.
+// GET /requests: the System Monitor's Requests card, one entry per catch-up round.
 static String requestsJson() {
+    const uint32_t up = millis() / 1000;
+    s_requests.tick(unixNow(), up);
+    const char *slotNames[CS_MAX_CHANNELS];
+    const int nSlots = s_settings.chanCount;
+    for (int i = 0; i < nSlots; i++) slotNames[i] = slotName(i);
     String j;
-    j.reserve(12000);
-    j = "{\"uptimeSec\":" + String(millis() / 1000) + ",\"airtimeHeld\":" + (s_airtimeHeld ? "true" : "false") +
+    j.reserve(24000);
+    j = "{\"uptimeSec\":" + String(up) + ",\"airtimeHeld\":" + (s_airtimeHeld ? "true" : "false") +
         ",\"active\":[";
     bool first = true;
-    for (int i = 0; i < s_requests.activeCount(); i++) appendRequest(j, s_requests.active(i), first);
+    for (int i = 0; i < s_requests.activeCount(); i++) appendRound(j, s_requests.active(i), slotNames, nSlots, first);
     j += "],\"history\":[";
-    static RequestEntry hist[REQUEST_HISTORY_CAP];
+    static RoundEntry hist[REQUEST_HISTORY_CAP];
     int n = s_requests.copyHistory(hist, REQUEST_HISTORY_CAP);
     first = true;
-    for (int i = 0; i < n; i++) appendRequest(j, hist[i], first);
+    for (int i = 0; i < n; i++) appendRound(j, hist[i], slotNames, nSlots, first);
     j += "]}";
     return j;
 }
@@ -278,6 +284,9 @@ static void serverBegin() {
         strncpy(names[i], s_settings.ch[i].name, sizeof(names[i]) - 1);
     }
     s_server.begin(cfg, s_stores, ids, names, s_settings.chanCount);
+    const int asked = s_settings.chanCount < csp::MAX_ANNOUNCE_CHANNELS ? s_settings.chanCount
+                                                                        : csp::MAX_ANNOUNCE_CHANNELS;
+    s_requests.begin(asked >= 32 ? 0xFFFFFFFFUL : (1UL << asked) - 1);   // what a node with no list is offered
     s_dutyLimitPct = regionDutyPct(s_settings.region);
     Serial.printf("[cs] server: batch %u, gap %u ms, max hops %u, duty limit %u%%\n",
                   cfg.batchSize, cfg.packetGapMs, cfg.maxHops, s_dutyLimitPct);
@@ -330,6 +339,7 @@ static TxInfo logOutgoing(const Outgoing &o, bool ok) {
 }
 
 static void serveLoop(uint32_t nowMs) {
+    s_requests.tick(unixNow(), nowMs / 1000);
     // Check the budget against a worst-case packet before poll() dequeues one.
     if (!s_airtime.canSend(nowMs, airMsFor(csp::MAX_PAYLOAD), s_dutyLimitPct)) {
         // Only worth a log line when there is something waiting to go out.

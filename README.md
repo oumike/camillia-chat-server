@@ -78,12 +78,15 @@ camillia-mt-web's `src/customize.js` by `node tools/gen_community_presets.mjs`,
 so the server offers the same list as the web flasher and camillia-mt. Re-run it
 when that list changes.
 
-The **System Monitor** tab's **Requests** card shows the nodes catching up on
-messages right now (the reply being sent, then the queue) and the last 50
-requests, each with the node's name, when it asked, and a wheel of how many
-reply packets went out. A request that stopped early says why: a send failed,
-a newer request from the same node replaced it, its channel was cleared, or the
-queue was full. The history lives in RAM and clears on restart.
+The **System Monitor** tab's **Requests** card shows one row per catch-up: a
+node asking for every channel it shares with the server, one after another.
+Rows in progress come first (the one being sent, then the queue), then the last
+50 catch-ups, each with the node's name, when it started, and a wheel that
+fills as each channel completes (hover it for the list). The server learns a
+node's channels from its DISCOVER; until then it assumes the ones the node
+asked for last time. A catch-up ends when every channel is done, or when the
+node goes quiet for 2 minutes; one that stopped early says why: a send failed,
+the node stopped asking, its channel was cleared, or the queue was full. The history lives in RAM and clears on restart.
 
 ## Global monitoring
 
