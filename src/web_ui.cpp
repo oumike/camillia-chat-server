@@ -15,6 +15,7 @@ static MessageLister           s_listMessages;
 static MessageClearer          s_clearMessages;
 static std::function<String()> s_storageJson;
 static std::function<bool()>   s_announce;
+static std::function<String()> s_requestsJson;
 static std::function<bool(int, char *, size_t)> s_applyPreset;
 static std::function<const char *(int)>         s_presetProblem;
 
@@ -158,6 +159,13 @@ background:var(--accent-soft);color:var(--accent);margin-top:20px}
 details{margin:0 0 14px}summary{cursor:pointer;color:var(--dim);font-size:13px}
 pre{white-space:pre-wrap;font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
 a{color:var(--accent)}
+.reqs{display:flex;flex-direction:column;gap:8px;margin:0 0 14px}
+.req{display:flex;gap:12px;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.pie{--p:0;--c:var(--accent);flex:none;width:36px;height:36px;border-radius:50%;background:conic-gradient(var(--c) calc(var(--p)*1%),var(--line) 0)}
+.pie.done{--c:var(--ok)}.pie.stop{--c:var(--bad);box-shadow:0 0 0 2px var(--bad) inset}.pie.wait{box-shadow:0 0 0 2px var(--dim) inset}
+.req .who{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.req .meta{font-size:12px;color:var(--dim)}
+h3.sec{font-size:12px;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:.4px;margin:4px 0 8px}
 )CSS";
 
 static const char kLogo[] = R"SVG(<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19" fill="#d85070"/><g fill="#fff" opacity=".95"><ellipse cx="20" cy="11" rx="6" ry="7"/><ellipse cx="29" cy="18" rx="7" ry="6"/><ellipse cx="25" cy="28" rx="6" ry="7"/><ellipse cx="15" cy="28" rx="6" ry="7"/><ellipse cx="11" cy="18" rx="7" ry="6"/></g><circle cx="20" cy="20" r="5" fill="#f2c14e"/></svg>)SVG";
@@ -193,6 +201,22 @@ stat('RAM for messages',kb(ram),kb(text)+' of message text',100*text/Math.max(ra
 cards.push(stat('Flash',Math.round(st.flash.usedKB)+' KB','of '+Math.round(st.flash.totalKB)+' KB \u00b7 '+kb(file)+' messages',100*st.flash.usedKB/Math.max(st.flash.totalKB,1)));
 cards.push(stat('PSRAM free',Math.round(st.psram.freeKB)+' KB','of '+Math.round(st.psram.totalKB)+' KB'));
 $('stats').replaceChildren(...cards)}catch(e){}}
+const RQ={waiting:['','Waiting'],sending:['','Sending'],done:['ok','Done'],failed:['bad','Send failed'],
+replaced:['warn','Replaced by newer request'],cleared:['warn','Channel cleared'],dropped:['bad','Queue full']};
+function reqRow(r,up,note){const d=el('div','req'),p=el('div','pie'),b=el('div'),who=el('div','who'),[cls,lbl]=RQ[r.state]||['',r.state];
+const pct=r.packets?100*r.sent/r.packets:0;p.style.setProperty('--p',pct);
+p.classList.add(r.state=='done'?'done':r.state=='waiting'?'wait':r.state=='sending'?'run':'stop');
+p.title=r.packets?r.sent+' of '+r.packets+' packets sent':lbl;
+who.append(el('b','',r.node||r.nodeId),el('span','tag '+cls,note||lbl));
+const at=r.rxUnix?new Date(r.rxUnix*1000).toLocaleString():dur(Math.max(0,up-r.rxUptime))+' ago';
+const bits=[r.ch?'#'+r.ch:'',at];
+if(r.packets)bits.push(r.sent+' / '+r.packets+' packets'+(r.failed?' ('+r.failed+' failed)':''),r.msgs+' message'+(r.msgs==1?'':'s')+(r.more?', more waiting':''));
+if(r.node&&r.node!=r.nodeId)bits.push(r.nodeId);
+b.append(who,el('div','meta',bits.filter(x=>x).join(' \u00b7 ')));d.append(p,b);return d}
+async function reqs(){try{const q=await (await fetch('/requests')).json();let w=0;
+$('reqHeld').hidden=!q.airtimeHeld;
+$('reqActive').replaceChildren(...(q.active.length?q.active.map(r=>reqRow(r,q.uptimeSec,r.state=='waiting'?'Waiting, #'+(++w)+' in line':null)):[el('div','empty','No requests being served')]));
+$('reqHist').replaceChildren(...(q.history.length?q.history.map(r=>reqRow(r,q.uptimeSec)):[el('div','empty','No requests since the server started')]))}catch(e){}}
 function when(m){if(m.rxUnix)return new Date(m.rxUnix*1000).toLocaleString();if(m.ageSec===null)return'before last restart';return dur(m.ageSec)+' ago'}
 async function load(){const l=$('list');if(!$('ch').options.length){l.replaceChildren(el('div','empty','No channels configured'));return}
 try{const ms=await (await fetch('/messages?ch='+$('ch').value)).json();
@@ -205,7 +229,7 @@ async function clr(ch,what){if(!confirm('Delete all stored messages on '+what+'?
 await fetch('/clear',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'ch='+ch});load();stats();status()}
 function show(tab){for(const b of document.querySelectorAll('nav.tabs button'))b.classList.toggle('on',b.dataset.tab==tab);
 $('tabConfig').hidden=tab!='config';$('tabMonitor').hidden=tab!='monitor';$('tabMessages').hidden=tab!='messages';$('savebar').hidden=tab!='config';
-if(tab=='monitor'){stats();if(last.node)overview(last)}if(tab=='messages')load();history.replaceState(null,'','#'+tab)}
+if(tab=='monitor'){stats();reqs();if(last.node)overview(last)}if(tab=='messages')load();history.replaceState(null,'','#'+tab)}
 for(const b of document.querySelectorAll('nav.tabs button'))b.onclick=()=>show(b.dataset.tab);
 $('ch').onchange=load;$('refresh').onclick=load;
 $('clear1').onclick=()=>$('ch').value!==''&&clr($('ch').value,'#'+$('ch').selectedOptions[0].text);
@@ -253,6 +277,7 @@ setTimeout(fw,busy?1000:10000)}catch(e){setTimeout(fw,5000)}}
 async function fwPost(p){await fetch(p,{method:'POST'});setTimeout(fw,300)}
 $('fwCheck').onclick=()=>fwPost('/ota/check');
 $('fwInstall').onclick=()=>{if(confirm('Install '+$('fwLatest').textContent+'? The server restarts when it is done.'))fwPost('/ota/install')};
+setInterval(()=>{if(!$('tabMonitor').hidden)reqs()},2000);
 setInterval(()=>{if(!$('tabMonitor').hidden)stats();if(!$('tabMessages').hidden)load()},15000);
 {const cp=$('cp'),info=$('cpInfo');const groups={};
 for(const p of CP){const g=groups[p.area]||(groups[p.area]=el('optgroup'));g.label=p.area;const o=el('option','',p.label+(p.problem?' — '+p.problem:''));o.value=p.id;o.disabled=!!p.problem;g.append(o)}
@@ -478,6 +503,11 @@ static String renderPage(const Settings &c, const char *error) {
            "<div class=\"card\"><h2><span class=\"ico\">&#9881;</span>Overview</h2><p class=\"sub\">Live, every 5 seconds.</p>"
            "<div class=\"stats\" id=\"ov\"></div>"
            "<details><summary>Raw status JSON</summary><pre id=\"raw\">loading&hellip;</pre></details></div>"
+           "<div class=\"card\"><h2><span class=\"ico\">&#8645;</span>Requests</h2><p class=\"sub\">Nodes catching up on "
+           "messages. Live, every 2 seconds; history clears on restart.</p>"
+           "<p class=\"err\" id=\"reqHeld\" hidden>Replies are held: the airtime limit is reached.</p>"
+           "<h3 class=\"sec\">Active</h3><div class=\"reqs\" id=\"reqActive\"></div>"
+           "<h3 class=\"sec\">Last 50</h3><div class=\"reqs\" id=\"reqHist\"></div></div>"
            "<div class=\"card\"><h2><span class=\"ico\">&#9636;</span>Storage</h2><p class=\"sub\">Messages kept for nodes to catch up on.</p>"
            "<div class=\"stats\" id=\"stats\"></div></div></section>"
            "<section id=\"tabMessages\" hidden><div class=\"card\"><h2><span class=\"ico\">&#9993;</span>Messages</h2>"
@@ -643,6 +673,34 @@ static void handleClear() {
     s_server.send(200, "application/json", "{\"ok\":true}");
 }
 
+static bool   s_uploadOk = false;
+static String s_uploadErr;
+
+static void handleUpload() {
+    HTTPUpload &u = s_server.upload();
+    char err[96] = "";
+    switch (u.status) {
+    case UPLOAD_FILE_START:
+        s_uploadOk = false;
+        s_uploadErr = "";
+        if (!otaUploadBegin(s_server.arg("sig").c_str(), err, sizeof err)) s_uploadErr = err;
+        break;
+    case UPLOAD_FILE_WRITE:
+        if (s_uploadErr.isEmpty() && !otaUploadWrite(u.buf, u.currentSize)) s_uploadErr = "Flash write failed";
+        break;
+    case UPLOAD_FILE_END:
+        if (s_uploadErr.isEmpty()) {
+            s_uploadOk = otaUploadEnd(err, sizeof err);
+            if (!s_uploadOk) s_uploadErr = err;
+        }
+        break;
+    default:   // UPLOAD_FILE_ABORTED
+        otaUploadAbort();
+        s_uploadErr = "Upload aborted";
+        break;
+    }
+}
+
 void webBegin(Settings *settings, std::function<void()> onSaved, std::function<String()> statusJson,
               MessageLister listMessages, MessageClearer clearMessages, std::function<String()> storageJson) {
     s_cfg = settings;
@@ -668,9 +726,17 @@ void webBegin(Settings *settings, std::function<void()> onSaved, std::function<S
     s_server.on("/ota/install", HTTP_POST, [] {
         s_server.send(otaRequestInstall() ? 202 : 409, "application/json", otaStatusJson());
     });
+    // scripts/ota-push.sh: multipart "image", signature as ?sig=<hex>.
+    s_server.on("/ota/upload", HTTP_POST, [] {
+        if (s_uploadOk) s_server.send(200, "application/json", otaStatusJson());
+        else s_server.send(400, "text/plain", s_uploadErr.length() ? s_uploadErr : String("No image received"));
+    }, handleUpload);
     s_server.on("/announce", HTTP_POST, [] {
         bool ok = s_announce && s_announce();
         s_server.send(ok ? 202 : 503, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+    });
+    s_server.on("/requests", HTTP_GET, [] {
+        s_server.send(200, "application/json", s_requestsJson ? s_requestsJson() : String("{\"active\":[],\"history\":[]}"));
     });
     s_server.on("/status", HTTP_GET, [] {
         s_server.send(200, "application/json", s_status ? s_status() : String("{}"));
@@ -679,6 +745,8 @@ void webBegin(Settings *settings, std::function<void()> onSaved, std::function<S
 }
 
 void webSetAnnounce(std::function<bool()> announce) { s_announce = announce; }
+
+void webSetRequests(std::function<String()> requestsJson) { s_requestsJson = requestsJson; }
 
 void webSetPresets(std::function<bool(int, char *, size_t)> apply, std::function<const char *(int)> problem) {
     s_applyPreset = apply;

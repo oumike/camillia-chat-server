@@ -51,3 +51,15 @@ size_t messageJson(const StoredMsg &m, uint32_t ageSec, char *out, size_t cap) {
     out[o.n] = 0;
     return o.n;
 }
+
+bool jsonAppendString(char *out, size_t cap, size_t &n, const char *s) {
+    if (!out || n >= cap) return false;
+    Out o{out + n, cap - n};
+    size_t len = 0;
+    while (s[len]) len++;
+    escaped(o, s, len);
+    if (!o.ok) { out[n] = 0; return false; }
+    n += o.n;
+    out[n] = 0;
+    return true;
+}

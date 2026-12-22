@@ -29,6 +29,7 @@
 #include "ota_update.h"
 #include "persistence.h"
 #include "radio_link.h"
+#include "request_log.h"
 #include "settings.h"
 #include "settings_yaml.h"
 #include "status_display.h"
@@ -51,6 +52,8 @@ static uint8_t       s_dutyLimitPct = 100;    // 10 in EU regions
 static NodeNames     s_names;
 static PeerKeys      s_peerKeys;
 static ActivityLog   s_activity;
+static RequestLog    s_requests;
+static bool          s_airtimeHeld = false;   // replies waiting on the duty-cycle budget
 
 // Last packet heard on LoRa, for the display's signal line.
 static uint32_t s_lastRxMs = 0;
@@ -195,6 +198,48 @@ static String storageJson() {
     return j;
 }
 
+static uint32_t unixNow() { return timeValid() ? (uint32_t)time(nullptr) : 0; }
+
+static void onRequestEvent(const ReqEventInfo &e) {
+    const uint32_t nowUnix = unixNow(), up = millis() / 1000;
+    switch (e.kind) {
+    case ReqEvent::Queued:  s_requests.queued(e.id, e.from, e.slot, e.replaces, nowUnix, up); break;
+    case ReqEvent::Dropped:
+        s_requests.queued(e.id, e.from, e.slot, 0, nowUnix, up);
+        s_requests.ended(e.id, REQ_DROPPED, nowUnix, up);
+        break;
+    case ReqEvent::Started: s_requests.started(e.id, e.packets, e.msgs, e.more, nowUnix, up); break;
+    case ReqEvent::Cleared: s_requests.ended(e.id, REQ_CLEARED, nowUnix, up); break;
+    }
+}
+
+static void appendRequest(String &j, const RequestEntry &e, bool &first) {
+    char name[32], json[400];
+    s_names.displayName(e.node, name, sizeof name);
+    const char *ch = e.slot >= 0 && e.slot < monitoredSlots(s_settings) ? slotName(e.slot) : "";
+    if (!requestJson(e, name, ch, json, sizeof json)) return;
+    if (!first) j += ",";
+    first = false;
+    j += json;
+}
+
+// GET /requests: the System Monitor's Requests card.
+static String requestsJson() {
+    String j;
+    j.reserve(12000);
+    j = "{\"uptimeSec\":" + String(millis() / 1000) + ",\"airtimeHeld\":" + (s_airtimeHeld ? "true" : "false") +
+        ",\"active\":[";
+    bool first = true;
+    for (int i = 0; i < s_requests.activeCount(); i++) appendRequest(j, s_requests.active(i), first);
+    j += "],\"history\":[";
+    static RequestEntry hist[REQUEST_HISTORY_CAP];
+    int n = s_requests.copyHistory(hist, REQUEST_HISTORY_CAP);
+    first = true;
+    for (int i = 0; i < n; i++) appendRequest(j, hist[i], first);
+    j += "]}";
+    return j;
+}
+
 static void clearMessages(int slot) {
     for (int i = 0; i < monitoredSlots(s_settings); i++) {
         if (slot != -1 && slot != i) continue;
@@ -224,6 +269,7 @@ static void serverBegin() {
     cfg.beforeServe = [](int slot) {
         if (s_stores[slot].dirty()) persistSaveNow(s_stores[slot], slot);
     };
+    cfg.onRequest = onRequestEvent;
     strncpy(cfg.shortName, s_settings.shortName, sizeof(cfg.shortName) - 1);
     static uint32_t ids[CS_MAX_CHANNELS];
     static char names[CS_MAX_CHANNELS][12];
@@ -295,13 +341,16 @@ static void serveLoop(uint32_t nowMs) {
             lastHeldMs = nowMs;
             logActivity(ACT_HELD, 0, -1);
         }
+        s_airtimeHeld = s_server.queueLength() > 0 || s_server.busy();
         return;
     }
+    s_airtimeHeld = false;
     static Outgoing out;
     if (!s_server.poll(nowMs, (uint32_t)time(nullptr), timeValid(), nowMs / 1000, out)) return;
     bool ok = radioSend(out.to, out.chanSlot, out.hopLimit, PORT_CHAT_SERVER, out.payload, out.len);
     s_airtime.record(millis(), airMsFor(out.len));
     TxInfo tx = logOutgoing(out, ok);
+    if (out.reqId) s_requests.packetSent(out.reqId, ok, unixNow(), millis() / 1000);
 
     if (!ok) logActivity(ACT_TX_FAIL, out.to, out.chanSlot);
     if (!tx.isBatch) {
@@ -689,6 +738,7 @@ void setup() {
     cfgBegin();
     webBegin(&s_settings, [] { s_restartAtMs = millis() + 1500; }, statusJson, listMessages, clearMessages, storageJson);
     webSetAnnounce([] { return s_server.announceBroadcast(); });
+    webSetRequests(requestsJson);
     webSetPresets(communityPresetApply, communityPresetProblem);
     otaBegin(&s_settings);
 

@@ -21,7 +21,15 @@ bool otaRequestCheck();
 bool otaRequestInstall();
 // {"state":"idle|checking|downloading|verifying|installed|error","current":"0.5.1",
 //  "latest":"v0.6.0"|null,"updateAvailable":bool,"checkedAgoSec":n|null,
-//  "written":n,"total":n,"error":"...","autoInstall":bool,"supported":bool}
+//  "written":n,"total":n,"error":"...","autoInstall":bool,"supported":bool,"env":"heltec-v4"}
 String otaStatusJson();
+// Local push (scripts/ota-push.sh): POST /ota/upload streams an image in
+// through these, with its signature as hex. Same rule as a release: the slot is
+// only committed if the signature verifies against the baked-in key. Called on
+// the web server's task; false (with the reason) if busy or unsupported.
+bool otaUploadBegin(const char *sigHex, char *err, size_t cap);
+bool otaUploadWrite(const uint8_t *data, size_t len);   // false: aborted
+bool otaUploadEnd(char *err, size_t cap);                // verify, commit; restart follows
+void otaUploadAbort();
 // True once an image is committed; main restarts to boot it.
 bool otaRestartPending();

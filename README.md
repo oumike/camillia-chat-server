@@ -78,6 +78,13 @@ camillia-mt-web's `src/customize.js` by `node tools/gen_community_presets.mjs`,
 so the server offers the same list as the web flasher and camillia-mt. Re-run it
 when that list changes.
 
+The **System Monitor** tab's **Requests** card shows the nodes catching up on
+messages right now (the reply being sent, then the queue) and the last 50
+requests, each with the node's name, when it asked, and a wheel of how many
+reply packets went out. A request that stopped early says why: a send failed,
+a newer request from the same node replaced it, its channel was cleared, or the
+queue was full. The history lives in RAM and clears on restart.
+
 ## Global monitoring
 
 Global is camillia-mt's internet chat channel. The server can keep a copy of
@@ -126,3 +133,16 @@ against the public key in `src/ota_signing_pubkey.h` (the camillia-mt key)
 before it switches to the new image, so plain HTTP is safe. Releases are signed
 with `ota_signing_key.pem` (git-ignored), or with the `OTA_SIGNING_KEY` secret
 of the `release` environment in CI.
+
+To test a local build on a node without a release, push it over WiFi:
+
+```
+scripts/ota-push.sh <node-ip> [env]
+```
+
+It builds this checkout, signs the image with `ota_signing_key.pem` (here or in
+`../camillia-mt`), uploads it to the node's `POST /ota/upload` and waits for the
+node to come back on the new build. The node checks the signature just as it does
+for a release. The build is labelled `<VERSION>+dev.<commit>`, which counts as
+newer than the release it was built from and older than the next one, so the
+next release replaces it as usual. The env defaults to the one the node reports.

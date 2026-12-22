@@ -17,6 +17,9 @@ try:
 except OSError:
     version = ""
 
+# scripts/ota-push.sh labels local builds, e.g. "1.0.1+dev.5f5e9b9".
+version = os.environ.get("CS_VERSION_OVERRIDE", "").strip() or version
+
 if version.startswith("v"):
     version = version[1:]
 # The OTA updater fetches the release asset named after this env.

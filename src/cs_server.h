@@ -30,6 +30,23 @@ constexpr int CS_MAX_BATCH      = 50;
 constexpr int CS_RECENT_CAP     = 32;        // remembered (from, packetId) of port-256 packets
 constexpr uint32_t CS_RECENT_MS = 600000;    // ...for 10 minutes
 
+// Life of one queued REQUEST, for the web monitor. `id` is unique per boot, never 0.
+enum class ReqEvent : uint8_t {
+    Queued,     // from, slot; replaces != 0 if it took a waiting request's place
+    Dropped,    // queue full: from, slot; never served
+    Started,    // first packet about to be built: packets, msgs, more
+    Cleared,    // its channel was cleared while waiting or sending
+};
+struct ReqEventInfo {
+    ReqEvent kind;
+    uint32_t id;
+    uint32_t from = 0;
+    int      slot = 0;
+    uint32_t replaces = 0;
+    int      packets = 0, msgs = 0;
+    bool     more = false;
+};
+
 struct ServerConfig {
     uint8_t  maxHops = 7;
     uint8_t  batchSize = 10;
@@ -40,6 +57,7 @@ struct ServerConfig {
     // The device saves a dirty store here, so every seq a node sees is on flash
     // and can never be reused for a different message after a power cut.
     std::function<void(int slot)> beforeServe;
+    std::function<void(const ReqEventInfo &)> onRequest;
 };
 
 struct Outgoing {
@@ -48,6 +66,7 @@ struct Outgoing {
     uint8_t  hopLimit;
     uint8_t  payload[csp::MAX_PAYLOAD];
     size_t   len;
+    uint32_t reqId;      // request this BATCH packet answers; 0 for an ANNOUNCE
 };
 
 class CsServer {
@@ -83,7 +102,8 @@ public:
     }
 
 private:
-    struct Pending { uint32_t from; int slot; uint8_t hops; csp::Request req; };
+    struct Pending { uint32_t from; int slot; uint8_t hops; csp::Request req; uint32_t id; };
+    void emit(const ReqEventInfo &e) const { if (_cfg.onRequest) _cfg.onRequest(e); }
     // hasList: the DISCOVER named the client's channels, so only shared ones are announced.
     struct AnnounceTo {
         uint32_t to; uint8_t hops; bool hasList; uint8_t n;
@@ -120,6 +140,8 @@ private:
     size_t   _txLen[CS_MAX_BATCH];
     int      _txCount = 0;
     int      _txIdx = 0;
+    uint32_t _txId = 0;
+    uint32_t _nextReqId = 1;
 
     bool     _sentAny = false;
     bool     _everSentBatch = false;

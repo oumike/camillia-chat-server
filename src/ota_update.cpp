@@ -295,7 +295,95 @@ bool start(Job job) {
     return true;
 }
 
+// Local push state (web server task).
+bool                   s_upActive = false;
+uint8_t                s_upSig[96];
+size_t                 s_upSigLen = 0;
+size_t                 s_upWritten = 0;
+mbedtls_sha256_context s_upSha;
+
+int hexNibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 }  // namespace
+
+bool otaUploadBegin(const char *sigHex, char *err, size_t cap) {
+    if (!supported()) { snprintf(err, cap, "OTA not supported on this flash layout"); return false; }
+    if (s_busy || s_upActive || s_st.state == ST_INSTALLED) { snprintf(err, cap, "Update already in progress"); return false; }
+    const size_t hexLen = sigHex ? strlen(sigHex) : 0;
+    if (!hexLen || hexLen % 2 || hexLen / 2 > sizeof s_upSig) { snprintf(err, cap, "Missing or bad signature"); return false; }
+    for (size_t i = 0; i < hexLen / 2; i++) {
+        int hi = hexNibble(sigHex[2 * i]), lo = hexNibble(sigHex[2 * i + 1]);
+        if (hi < 0 || lo < 0) { snprintf(err, cap, "Missing or bad signature"); return false; }
+        s_upSig[i] = (uint8_t)(hi << 4 | lo);
+    }
+    s_upSigLen = hexLen / 2;
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+        snprintf(err, cap, "Update.begin failed (%u)", (unsigned)Update.getError());
+        return false;
+    }
+    s_busy = true;   // keeps the release checker off Update meanwhile
+    s_upActive = true;
+    s_upWritten = 0;
+    mbedtls_sha256_init(&s_upSha);
+    mbedtls_sha256_starts(&s_upSha, 0);
+    setState(ST_DOWNLOADING);
+    setProgress(0, 0);
+    Serial.println("[cs] ota: receiving pushed image");
+    return true;
+}
+
+bool otaUploadWrite(const uint8_t *data, size_t len) {
+    if (!s_upActive) return false;
+    if (Update.write((uint8_t *)data, len) != len) {
+        otaUploadAbort();
+        setState(ST_ERROR, "Flash write failed");
+        return false;
+    }
+    mbedtls_sha256_update(&s_upSha, data, len);
+    s_upWritten += len;
+    setProgress(s_upWritten, 0);
+    return true;
+}
+
+bool otaUploadEnd(char *err, size_t cap) {
+    if (!s_upActive) { snprintf(err, cap, "No upload in progress"); return false; }
+    uint8_t digest[32];
+    mbedtls_sha256_finish(&s_upSha, digest);
+    mbedtls_sha256_free(&s_upSha);
+    s_upActive = false;
+    setState(ST_VERIFYING);
+    if (!verifySignature(digest, s_upSig, s_upSigLen)) {
+        Update.abort();
+        s_busy = false;
+        snprintf(err, cap, "Signature verification failed");
+        setState(ST_ERROR, err);
+        return false;
+    }
+    if (!Update.end(true) || !Update.isFinished()) {
+        s_busy = false;
+        snprintf(err, cap, "Update.end failed (%u)", (unsigned)Update.getError());
+        setState(ST_ERROR, err);
+        return false;
+    }
+    Serial.printf("[cs] ota: installed pushed image (%u bytes), restarting\n", (unsigned)s_upWritten);
+    setState(ST_INSTALLED);
+    s_busy = false;
+    return true;
+}
+
+void otaUploadAbort() {
+    if (!s_upActive) return;
+    mbedtls_sha256_free(&s_upSha);
+    Update.abort();
+    s_upActive = false;
+    s_busy = false;
+    setState(ST_ERROR, "Upload aborted");
+}
 
 void otaBegin(const Settings *settings) {
     s_cfg = settings;
@@ -346,6 +434,6 @@ String otaStatusJson() {
     }
     j += ",\"error\":\"" + err + "\",\"autoInstall\":" + String(s_cfg && s_cfg->otaAutoInstall ? "true" : "false");
     j += ",\"supported\":" + String(supported() ? "true" : "false") + ",\"wifi\":" +
-         String(WiFi.status() == WL_CONNECTED ? "true" : "false") + "}";
+         String(WiFi.status() == WL_CONNECTED ? "true" : "false") + ",\"env\":\"" + CS_PIO_ENV + "\"}";
     return j;
 }

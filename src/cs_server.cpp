@@ -120,11 +120,23 @@ void CsServer::onPacket(uint32_t from, uint32_t to, uint32_t packetId, int chanS
     Request req;
     if (!decodeRequest(payload, len, req)) return;
     if (busy() && _txTo == from && _txSlot == chanSlot) return;   // already being served
-    Pending p{from, chanSlot, hopsTravelled, req};
+    Pending p{from, chanSlot, hopsTravelled, req, _nextReqId++};
+    if (!_nextReqId) _nextReqId = 1;
+    ReqEventInfo e{ReqEvent::Queued, p.id, from, chanSlot};
     for (int i = 0; i < _qLen; i++) {
-        if (_q[i].from == from && _q[i].slot == chanSlot) { _q[i] = p; return; }
+        if (_q[i].from == from && _q[i].slot == chanSlot) {
+            e.replaces = _q[i].id;
+            _q[i] = p;
+            emit(e);
+            return;
+        }
     }
-    if (_qLen < CS_QUEUE_CAP) _q[_qLen++] = p;
+    if (_qLen < CS_QUEUE_CAP) {
+        _q[_qLen++] = p;
+    } else {
+        e.kind = ReqEvent::Dropped;
+    }
+    emit(e);
 }
 
 void CsServer::startNext(uint32_t nowUnix, bool timeValid, uint32_t nowUptimeSec) {
@@ -139,6 +151,12 @@ void CsServer::startNext(uint32_t nowUnix, bool timeValid, uint32_t nowUptimeSec
                          plan.more, _tx, _txLen, CS_MAX_BATCH);
     if (_txCount < 0) _txCount = 0;
     _txIdx = 0;
+    _txId = p.id;
+    ReqEventInfo e{ReqEvent::Started, p.id, p.from, p.slot};
+    e.packets = _txCount;
+    e.msgs = plan.count;
+    e.more = plan.more;
+    emit(e);
     _txTo = p.from;
     _txSlot = p.slot;
     _txHops = p.hops;
@@ -173,9 +191,15 @@ bool CsServer::announceBroadcast() {
 
 void CsServer::clearSlot(int slot) {
     int w = 0;
-    for (int i = 0; i < _qLen; i++) if (_q[i].slot != slot) _q[w++] = _q[i];
+    for (int i = 0; i < _qLen; i++) {
+        if (_q[i].slot != slot) _q[w++] = _q[i];
+        else emit({ReqEvent::Cleared, _q[i].id, _q[i].from, slot});
+    }
     _qLen = w;
-    if (busy() && _txSlot == slot) _txIdx = _txCount = 0;
+    if (busy() && _txSlot == slot) {
+        _txIdx = _txCount = 0;
+        emit({ReqEvent::Cleared, _txId, _txTo, slot});
+    }
 }
 
 bool CsServer::poll(uint32_t nowMs, uint32_t nowUnix, bool timeValid, uint32_t nowUptimeSec,
@@ -192,6 +216,7 @@ bool CsServer::poll(uint32_t nowMs, uint32_t nowUnix, bool timeValid, uint32_t n
         Announce ann;
         buildAnnounce(a, ann);
         out.len = encodeAnnounce(ann, out.payload, sizeof(out.payload));
+        out.reqId = 0;
     } else {
         if (!busy()) {
             if (!_qLen) return false;
@@ -203,6 +228,7 @@ bool CsServer::poll(uint32_t nowMs, uint32_t nowUnix, bool timeValid, uint32_t n
         out.hopLimit = _txHops;
         out.len = _txLen[_txIdx];
         memcpy(out.payload, _tx[_txIdx], out.len);
+        out.reqId = _txId;
         _txIdx++;
         _everSentBatch = true;
         _lastSentUnix = timeValid ? nowUnix : 0;

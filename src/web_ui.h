@@ -19,4 +19,6 @@ void webSetAnnounce(std::function<bool()> announce);
 // Community presets for the Radio card: apply(idx, err, cap) runs one through
 // the cfg CLI (false with the reason), problem(idx) says why one cannot be used.
 void webSetPresets(std::function<bool(int, char *, size_t)> apply, std::function<const char *(int)> problem);
+// JSON for GET /requests (System Monitor > Requests).
+void webSetRequests(std::function<String()> requestsJson);
 void webLoop();

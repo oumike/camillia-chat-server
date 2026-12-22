@@ -43,11 +43,18 @@ void test_asset_name() {
     TEST_ASSERT_FALSE(otaAssetName("heltec-v4", "v0.6.0", name, 10));
 }
 
+void test_pushed_dev_build_sits_between_releases() {
+    TEST_ASSERT_FALSE(otaUpdateAvailable("1.0.1+dev.5f5e9b9", "v1.0.1"));
+    TEST_ASSERT_FALSE(otaUpdateAvailable("1.0.1+dev.abcdef0.dirty", "v1.0.1"));
+    TEST_ASSERT_TRUE(otaUpdateAvailable("1.0.1+dev.5f5e9b9", "v1.0.2"));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_compare_versions);
     RUN_TEST(test_update_available_stable_only);
     RUN_TEST(test_find_tag_name);
     RUN_TEST(test_asset_name);
+    RUN_TEST(test_pushed_dev_build_sits_between_releases);
     return UNITY_END();
 }

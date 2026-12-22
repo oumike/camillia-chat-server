@@ -490,6 +490,53 @@ void test_before_serve_called_before_first_packet() {
     TEST_ASSERT_EQUAL(1, lastSlot);
 }
 
+static ReqEventInfo s_ev[16];
+static int s_evN = 0;
+
+void test_request_events_follow_a_transfer() {
+    Rig rig(3, 5);
+    ServerConfig cfg;
+    strcpy(cfg.shortName, "CSRV");
+    cfg.myNodeId = ME;
+    s_evN = 0;
+    cfg.onRequest = [](const ReqEventInfo &e) { if (s_evN < 16) s_ev[s_evN++] = e; };
+    rig.server.begin(cfg, rig.stores, rig.ids, rig.names, 2);
+    rig.request(0xA, 0, 0, 0);
+    rig.request(0xB, 0, 0, 0);
+    rig.request(0xA, 0, 0, 0);                     // replaces A's waiting request
+    TEST_ASSERT_EQUAL(3, s_evN);
+    TEST_ASSERT_TRUE(s_ev[0].kind == ReqEvent::Queued);
+    TEST_ASSERT_EQUAL_HEX32(0xA, s_ev[0].from);
+    TEST_ASSERT_EQUAL_UINT32(s_ev[0].id, s_ev[2].replaces);
+    TEST_ASSERT_NOT_EQUAL(s_ev[0].id, s_ev[2].id);
+    Outgoing o;
+    TEST_ASSERT_TRUE(rig.poll(0, o));
+    TEST_ASSERT_TRUE(s_ev[3].kind == ReqEvent::Started);
+    TEST_ASSERT_EQUAL_UINT32(s_ev[2].id, s_ev[3].id);
+    TEST_ASSERT_EQUAL(1, s_ev[3].packets);
+    TEST_ASSERT_EQUAL(3, s_ev[3].msgs);
+    TEST_ASSERT_EQUAL_UINT32(s_ev[2].id, o.reqId);
+    rig.server.clearSlot(0);                       // B still waiting
+    TEST_ASSERT_TRUE(s_ev[4].kind == ReqEvent::Cleared);
+    TEST_ASSERT_EQUAL_UINT32(s_ev[1].id, s_ev[4].id);
+    TEST_ASSERT_TRUE(rig.server.announceBroadcast());
+    TEST_ASSERT_TRUE(rig.poll(5000, o));
+    TEST_ASSERT_EQUAL_UINT32(0, o.reqId);
+}
+
+void test_request_event_dropped_when_queue_full() {
+    Rig rig(3, 5);
+    ServerConfig cfg;
+    cfg.myNodeId = ME;
+    s_evN = 0;
+    static int dropped;
+    dropped = 0;
+    cfg.onRequest = [](const ReqEventInfo &e) { if (e.kind == ReqEvent::Dropped) dropped++; };
+    rig.server.begin(cfg, rig.stores, rig.ids, rig.names, 2);
+    for (uint32_t n = 1; n <= CS_QUEUE_CAP + 2; n++) rig.request(n, 0, 0, 0);
+    TEST_ASSERT_EQUAL(2, dropped);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_since_uses_cursor_when_epoch_matches);
@@ -523,5 +570,7 @@ int main() {
     RUN_TEST(test_request_matching_active_transfer_ignored);
     RUN_TEST(test_pack_first_flag_only_on_first_packet);
     RUN_TEST(test_before_serve_called_before_first_packet);
+    RUN_TEST(test_request_events_follow_a_transfer);
+    RUN_TEST(test_request_event_dropped_when_queue_full);
     return UNITY_END();
 }
