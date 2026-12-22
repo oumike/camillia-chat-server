@@ -1,3 +1,5 @@
-### Added
-- System Monitor has a new Requests card. It shows the nodes catching up on messages right now and the last 50 requests, each with the node's name, when it asked, and a pie wheel of the reply's progress. Requests that stopped early say why.
-- Test builds can be pushed straight to a server over WiFi with `scripts/ota-push.sh <node-ip>`, without a release. Pushed images must carry a valid release signature, just like normal updates.
+### Changed
+- The System Monitor's Requests card shows one row per catch-up instead of one per channel. The wheel fills as each of the node's channels completes (hover it for the list), and the row shows how many channels are done, the channel being sent, and the message count. A catch-up ends when every channel is done or the node goes quiet for 2 minutes.
+
+### Fixed
+- `scripts/ota-push.sh` refuses to send a test build labelled older than the node's release, which auto-install would have replaced.
