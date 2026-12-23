@@ -86,7 +86,11 @@ fills as each channel completes (hover it for the list). The server learns a
 node's channels from its DISCOVER; until then it assumes the ones the node
 asked for last time. A catch-up ends when every channel is done, or when the
 node goes quiet for 2 minutes; one that stopped early says why: a send failed,
-the node stopped asking, its channel was cleared, or the queue was full. The history lives in RAM and clears on restart.
+the node stopped asking, its channel was cleared, the queue was full, or it was
+cancelled. **Cancel** on an active row stops that catch-up: the node's queued
+requests are dropped and a reply being sent stops after the current packet.
+**Cancel all** stops every active one. A node that asks again starts a new
+catch-up. The history lives in RAM and clears on restart.
 
 The **Backup** tab exports every setting as one YAML file (it includes channel
 keys and passwords) and imports one picked from your computer; importing

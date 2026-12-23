@@ -9,7 +9,7 @@
 
 enum RoundState : uint8_t {
     RND_WAITING, RND_SENDING, RND_BETWEEN,                                 // active
-    RND_DONE, RND_STOPPED, RND_FAILED, RND_CLEARED, RND_DROPPED,           // history
+    RND_DONE, RND_STOPPED, RND_FAILED, RND_CLEARED, RND_DROPPED, RND_CANCELLED, // history
 };
 
 struct RoundEntry {
@@ -46,6 +46,8 @@ public:
     void packetSent(uint32_t id, bool ok, uint32_t nowUnix, uint32_t nowUptime);
     // Ends the round holding request id as `why` (RND_CLEARED, RND_DROPPED).
     void ended(uint32_t id, RoundState why, uint32_t nowUnix, uint32_t nowUptime);
+    // Ends node's active round as RND_CANCELLED (cancelled from the web page).
+    bool cancel(uint32_t node, uint32_t nowUnix, uint32_t nowUptime);
     // Ends rounds idle between channels for ROUND_IDLE_SEC.
     void tick(uint32_t nowUnix, uint32_t nowUptime);
 

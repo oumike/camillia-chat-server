@@ -113,6 +113,21 @@ void test_cleared_dropped_and_zero_packets_end_round() {
     TEST_ASSERT_EQUAL(RND_CLEARED, h[2].state);
 }
 
+void test_cancel_ends_active_round() {
+    RequestLog log;
+    log.begin(0x3);
+    serve(log, 1, 0xA, 0, false, 10);               // between channels
+    log.queued(2, 0xB, 0, 0, 0, 20);
+    TEST_ASSERT_FALSE(log.cancel(0xC, 0, 30));
+    TEST_ASSERT_TRUE(log.cancel(0xA, 0, 30));
+    TEST_ASSERT_EQUAL(1, log.activeCount());
+    TEST_ASSERT_EQUAL_HEX32(0xB, log.active(0).node);
+    RoundEntry h[1];
+    TEST_ASSERT_EQUAL(1, log.copyHistory(h, 1));
+    TEST_ASSERT_EQUAL(RND_CANCELLED, h[0].state);
+    TEST_ASSERT_EQUAL_STRING("cancelled", roundStateName(h[0].state));
+}
+
 void test_history_keeps_newest_50() {
     RequestLog log;
     log.begin(0x1);
@@ -145,6 +160,7 @@ int main() {
     RUN_TEST(test_waiting_rounds_keep_line_order);
     RUN_TEST(test_asked_again_while_sending_waits_behind);
     RUN_TEST(test_cleared_dropped_and_zero_packets_end_round);
+    RUN_TEST(test_cancel_ends_active_round);
     RUN_TEST(test_history_keeps_newest_50);
     RUN_TEST(test_json_lists_channels_and_escapes_name);
     return UNITY_END();

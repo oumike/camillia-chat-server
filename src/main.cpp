@@ -246,6 +246,28 @@ static String requestsJson() {
     return j;
 }
 
+// POST /requests/cancel: node is "!xxxxxxxx" or "all".
+static bool cancelRequests(const char *node) {
+    const uint32_t nowUnix = unixNow(), up = millis() / 1000;
+    bool any = false;
+    auto cancelOne = [&](uint32_t n) {
+        const bool queued = s_server.cancelNode(n);
+        if (!s_requests.cancel(n, nowUnix, up) && !queued) return;
+        any = true;
+        Serial.printf("[cs] catch-up for !%08lx cancelled from the web page\n", (unsigned long)n);
+    };
+    if (!strcmp(node, "all")) {
+        while (s_requests.activeCount()) cancelOne(s_requests.active(0).node);
+        return any;
+    }
+    if (*node == '!') node++;
+    char *end;
+    uint32_t n = strtoul(node, &end, 16);
+    if (!*node || *end) return false;
+    cancelOne(n);
+    return any;
+}
+
 static void clearMessages(int slot) {
     for (int i = 0; i < monitoredSlots(s_settings); i++) {
         if (slot != -1 && slot != i) continue;
@@ -748,7 +770,7 @@ void setup() {
     cfgBegin();
     webBegin(&s_settings, [] { s_restartAtMs = millis() + 1500; }, statusJson, listMessages, clearMessages, storageJson);
     webSetAnnounce([] { return s_server.announceBroadcast(); });
-    webSetRequests(requestsJson);
+    webSetRequests(requestsJson, cancelRequests);
     webSetNodes(&s_names, &s_peerKeys);
     webSetPresets(communityPresetApply, communityPresetProblem);
     otaBegin(&s_settings);

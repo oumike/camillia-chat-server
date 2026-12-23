@@ -21,8 +21,9 @@ void webSetAnnounce(std::function<bool()> announce);
 // Community presets for the Radio card: apply(idx, err, cap) runs one through
 // the cfg CLI (false with the reason), problem(idx) says why one cannot be used.
 void webSetPresets(std::function<bool(int, char *, size_t)> apply, std::function<const char *(int)> problem);
-// JSON for GET /requests (System Monitor > Requests).
-void webSetRequests(std::function<String()> requestsJson);
+// JSON for GET /requests (System Monitor > Requests). cancel("!xxxxxxxx" or "all")
+// for POST /requests/cancel stops active catch-ups; false if there was none.
+void webSetRequests(std::function<String()> requestsJson, std::function<bool(const char *)> cancel);
 // Tables behind GET /export-nodes.json (Backup > Node information).
 void webSetNodes(const NodeNames *names, const PeerKeys *keys);
 void webLoop();

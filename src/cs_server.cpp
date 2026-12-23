@@ -211,6 +211,20 @@ void CsServer::clearSlot(int slot) {
     }
 }
 
+bool CsServer::cancelNode(uint32_t node) {
+    const int before = _qLen;
+    int w = 0;
+    for (int i = 0; i < _qLen; i++)
+        if (_q[i].from != node) _q[w++] = _q[i];
+    _qLen = w;
+    bool stopped = false;
+    if (busy() && _txTo == node) {
+        _txIdx = _txCount = 0;
+        stopped = true;
+    }
+    return stopped || w != before;
+}
+
 bool CsServer::poll(uint32_t nowMs, uint32_t nowUnix, bool timeValid, uint32_t nowUptimeSec,
                     Outgoing &out) {
     if (_sentAny && (int32_t)(nowMs - _nextSendMs) < 0) return false;

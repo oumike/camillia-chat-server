@@ -17,6 +17,7 @@ static MessageClearer          s_clearMessages;
 static std::function<String()> s_storageJson;
 static std::function<bool()>   s_announce;
 static std::function<String()> s_requestsJson;
+static std::function<bool(const char *)> s_cancelRequests;
 static const NodeNames *s_names = nullptr;
 static const PeerKeys *s_keys = nullptr;
 static std::function<bool(int, char *, size_t)> s_applyPreset;
@@ -168,6 +169,7 @@ a{color:var(--accent)}
 .pie.done{--c:var(--ok)}.pie.stop{--c:var(--bad);box-shadow:0 0 0 2px var(--bad) inset}.pie.wait{box-shadow:0 0 0 2px var(--dim) inset}
 .req .who{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .req .meta{font-size:12px;color:var(--dim)}
+.req>.btn{margin-left:auto;flex:none}.secrow{display:flex;align-items:center;justify-content:space-between;gap:8px}
 h3.sec{font-size:12px;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:.4px;margin:4px 0 8px}
 )CSS";
 
@@ -205,8 +207,9 @@ cards.push(stat('Flash',Math.round(st.flash.usedKB)+' KB','of '+Math.round(st.fl
 cards.push(stat('PSRAM free',Math.round(st.psram.freeKB)+' KB','of '+Math.round(st.psram.totalKB)+' KB'));
 $('stats').replaceChildren(...cards)}catch(e){}}
 const RQ={waiting:['','Waiting'],sending:['','Sending'],between:['','Waiting for next channel'],done:['ok','Done'],
-stopped:['warn','Stopped before finishing'],failed:['bad','Send failed'],cleared:['warn','Channel cleared'],dropped:['bad','Queue full']};
-function reqRow(r,up,note){const d=el('div','req'),p=el('div','pie'),b=el('div'),who=el('div','who'),[cls,lbl]=RQ[r.state]||['',r.state];
+stopped:['warn','Stopped before finishing'],failed:['bad','Send failed'],cleared:['warn','Channel cleared'],dropped:['bad','Queue full'],cancelled:['warn','Cancelled']};
+async function rqCancel(n){try{await fetch('/requests/cancel',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'node='+encodeURIComponent(n)})}catch(e){}reqs()}
+function reqRow(r,up,note,act){const d=el('div','req'),p=el('div','pie'),b=el('div'),who=el('div','who'),[cls,lbl]=RQ[r.state]||['',r.state];
 const pct=r.total?100*r.done/r.total:0;p.style.setProperty('--p',pct);
 p.classList.add(r.state=='done'?'done':r.state=='waiting'?'wait':r.state=='sending'||r.state=='between'?'run':'stop');
 p.title=r.chans.map(c=>(c.d?'\u2713 ':'\u2022 ')+'#'+c.n).join('\n')||lbl;
@@ -217,10 +220,11 @@ if(r.ch)bits.push('#'+r.ch+(r.state=='sending'?' '+r.sent+' / '+r.packets+' pack
 if(r.msgs)bits.push(r.msgs+' message'+(r.msgs==1?'':'s'));
 if(r.failed)bits.push(r.failed+' packet'+(r.failed==1?'':'s')+' failed');
 if(r.node&&r.node!=r.nodeId)bits.push(r.nodeId);
-b.append(who,el('div','meta',bits.join(' \u00b7 ')));d.append(p,b);return d}
+b.append(who,el('div','meta',bits.join(' \u00b7 ')));d.append(p,b);
+if(act){const x=el('button','btn xs danger','Cancel');x.type='button';x.title='Stop sending to this node';x.onclick=()=>{x.disabled=true;rqCancel(r.nodeId)};d.append(x)}return d}
 async function reqs(){try{const q=await (await fetch('/requests')).json();let w=0;
-$('reqHeld').hidden=!q.airtimeHeld;
-$('reqActive').replaceChildren(...(q.active.length?q.active.map(r=>reqRow(r,q.uptimeSec,r.state=='waiting'?'Waiting, #'+(++w)+' in line':null)):[el('div','empty','No nodes catching up')]));
+$('reqHeld').hidden=!q.airtimeHeld;$('reqCancelAll').hidden=!q.active.length;
+$('reqActive').replaceChildren(...(q.active.length?q.active.map(r=>reqRow(r,q.uptimeSec,r.state=='waiting'?'Waiting, #'+(++w)+' in line':null,1)):[el('div','empty','No nodes catching up')]));
 $('reqHist').replaceChildren(...(q.history.length?q.history.map(r=>reqRow(r,q.uptimeSec)):[el('div','empty','No catch-ups since the server started')]))}catch(e){}}
 function when(m){if(m.rxUnix)return new Date(m.rxUnix*1000).toLocaleString();if(m.ageSec===null)return'before last restart';return dur(m.ageSec)+' ago'}
 async function load(){const l=$('list');if(!$('ch').options.length){l.replaceChildren(el('div','empty','No channels configured'));return}
@@ -534,7 +538,9 @@ static String renderPage(const Settings &c, const char *error, const char *tab) 
            "messages, one row per catch-up; the wheel fills as each channel completes. Live, every 2 seconds; "
            "history clears on restart.</p>"
            "<p class=\"err\" id=\"reqHeld\" hidden>Replies are held: the airtime limit is reached.</p>"
-           "<h3 class=\"sec\">Active</h3><div class=\"reqs\" id=\"reqActive\"></div>"
+           "<div class=\"secrow\"><h3 class=\"sec\">Active</h3><button type=\"button\" class=\"btn xs danger\" "
+           "id=\"reqCancelAll\" onclick=\"if(confirm('Stop every active catch-up?'))rqCancel('all')\" hidden>Cancel all</button></div>"
+           "<div class=\"reqs\" id=\"reqActive\"></div>"
            "<h3 class=\"sec\">Last 50</h3><div class=\"reqs\" id=\"reqHist\"></div></div>"
            "<div class=\"card\"><h2><span class=\"ico\">&#9636;</span>Storage</h2><p class=\"sub\">Messages kept for nodes to catch up on.</p>"
            "<div class=\"stats\" id=\"stats\"></div></div></section>"
@@ -809,6 +815,10 @@ void webBegin(Settings *settings, std::function<void()> onSaved, std::function<S
     s_server.on("/requests", HTTP_GET, [] {
         s_server.send(200, "application/json", s_requestsJson ? s_requestsJson() : String("{\"active\":[],\"history\":[]}"));
     });
+    s_server.on("/requests/cancel", HTTP_POST, [] {
+        bool ok = s_cancelRequests && s_cancelRequests(s_server.arg("node").c_str());
+        s_server.send(ok ? 200 : 404, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+    });
     s_server.on("/status", HTTP_GET, [] {
         s_server.send(200, "application/json", s_status ? s_status() : String("{}"));
     });
@@ -817,7 +827,10 @@ void webBegin(Settings *settings, std::function<void()> onSaved, std::function<S
 
 void webSetAnnounce(std::function<bool()> announce) { s_announce = announce; }
 
-void webSetRequests(std::function<String()> requestsJson) { s_requestsJson = requestsJson; }
+void webSetRequests(std::function<String()> requestsJson, std::function<bool(const char *)> cancel) {
+    s_requestsJson = requestsJson;
+    s_cancelRequests = cancel;
+}
 
 void webSetNodes(const NodeNames *names, const PeerKeys *keys) {
     s_names = names;

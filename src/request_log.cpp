@@ -144,6 +144,13 @@ void RequestLog::ended(uint32_t id, RoundState why, uint32_t nowUnix, uint32_t n
     if (i >= 0) finish(i, why, nowUnix, nowUptime);
 }
 
+bool RequestLog::cancel(uint32_t node, uint32_t nowUnix, uint32_t nowUptime) {
+    int i = findNode(node);
+    if (i < 0) return false;
+    finish(i, RND_CANCELLED, nowUnix, nowUptime);
+    return true;
+}
+
 void RequestLog::tick(uint32_t nowUnix, uint32_t nowUptime) {
     for (int i = _activeLen - 1; i >= 0; i--) {
         const RoundEntry &e = _active[i];
@@ -164,7 +171,7 @@ int RequestLog::copyHistory(RoundEntry *out, int max) const {
 
 const char *roundStateName(uint8_t state) {
     static const char *const kNames[] = {"waiting", "sending", "between", "done",
-                                         "stopped", "failed",  "cleared", "dropped"};
+                                         "stopped", "failed",  "cleared", "dropped", "cancelled"};
     return state < sizeof kNames / sizeof kNames[0] ? kNames[state] : "?";
 }
 

@@ -93,6 +93,10 @@ public:
     // Forget queued and in-progress replies for a store slot (its messages were cleared).
     void clearSlot(int slot);
 
+    // Drop a node's queued requests and stop its transfer if one is under way.
+    // Emits nothing. Returns true if anything was dropped.
+    bool cancelNode(uint32_t node);
+
     int  queueLength() const { return _qLen; }
     bool busy() const        { return _txIdx < _txCount; }
 

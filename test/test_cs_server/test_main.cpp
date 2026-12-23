@@ -429,6 +429,21 @@ void test_clear_slot_drops_pending_and_active() {
     TEST_ASSERT_EQUAL(1, o.chanSlot);
 }
 
+void test_cancel_node_drops_its_queue_and_transfer() {
+    Rig rig(25, 150);
+    rig.request(0xA, 0, 0, 0);
+    Outgoing o;
+    TEST_ASSERT_TRUE(rig.poll(0, o));          // transfer to A under way
+    rig.request(0xA, 1, 0, 0);                 // A queued again, slot 1
+    rig.request(0xB, 0, 0, 0);
+    TEST_ASSERT_FALSE(rig.server.cancelNode(0xC));
+    TEST_ASSERT_TRUE(rig.server.cancelNode(0xA));
+    TEST_ASSERT_FALSE(rig.server.busy());
+    TEST_ASSERT_EQUAL(1, rig.server.queueLength());
+    TEST_ASSERT_TRUE(rig.poll(3000, o));
+    TEST_ASSERT_EQUAL_HEX32(0xB, o.to);
+}
+
 void test_ignores_request_addressed_to_other_node() {
     Rig rig(5, 5);
     rig.request(0xA, 0, 0, 0, 0, /*to=*/0x99999999);
@@ -580,6 +595,7 @@ int main() {
     RUN_TEST(test_serves_fifo_one_at_a_time);
     RUN_TEST(test_last_sent_at_tracks_batch_packets);
     RUN_TEST(test_clear_slot_drops_pending_and_active);
+    RUN_TEST(test_cancel_node_drops_its_queue_and_transfer);
     RUN_TEST(test_ignores_request_addressed_to_other_node);
     RUN_TEST(test_discover_broadcast_or_to_me_only);
     RUN_TEST(test_relayed_duplicate_request_ignored_after_dequeue);
