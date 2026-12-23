@@ -88,9 +88,12 @@ asked for last time. A catch-up ends when every channel is done, or when the
 node goes quiet for 2 minutes; one that stopped early says why: a send failed,
 the node stopped asking, its channel was cleared, the queue was full, or it was
 cancelled. **Cancel** on an active row stops that catch-up: the node's queued
-requests are dropped and a reply being sent stops after the current packet.
-**Cancel all** stops every active one. A node that asks again starts a new
-catch-up. The history lives in RAM and clears on restart.
+requests are dropped, a reply being sent stops after the current packet, and
+the node is told to stop asking. (Older camillia-mt releases ignore that and
+give up after an unanswered retry instead.) For 2 minutes any request it still
+sends gets the same answer instead of a reply; after that, a
+node that asks again (on its next 15-minute check, or Check now) starts a new
+catch-up. **Cancel all** stops every active one. The history lives in RAM and clears on restart.
 
 The **Backup** tab exports every setting as one YAML file (it includes channel
 keys and passwords) and imports one picked from your computer; importing

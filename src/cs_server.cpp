@@ -128,6 +128,11 @@ void CsServer::onPacket(uint32_t from, uint32_t to, uint32_t packetId, int chanS
 
     Request req;
     if (!decodeRequest(payload, len, req)) return;
+    if (Cancelled *c = cancelledEntry(from, nowMs)) {   // cancelled: tell it again
+        c->hops = hopsTravelled;
+        c->pending = true;
+        return;
+    }
     if (busy() && _txTo == from && _txSlot == chanSlot) return;   // already being served
     Pending p{from, chanSlot, hopsTravelled, req, _nextReqId++};
     if (!_nextReqId) _nextReqId = 1;
@@ -211,17 +216,49 @@ void CsServer::clearSlot(int slot) {
     }
 }
 
-bool CsServer::cancelNode(uint32_t node) {
+// The node's entry while its window is open, else null.
+CsServer::Cancelled *CsServer::cancelledEntry(uint32_t node, uint32_t nowMs) {
+    for (int i = 0; i < _cancelledLen; i++) {
+        Cancelled &c = _cancelled[i];
+        if (c.node == node && (c.pending || nowMs - c.atMs < CS_CANCEL_WINDOW_MS)) return &c;
+    }
+    return nullptr;
+}
+
+bool CsServer::cancelNode(uint32_t node, uint32_t nowMs) {
+    uint8_t hops = _cfg.maxHops;
     const int before = _qLen;
     int w = 0;
-    for (int i = 0; i < _qLen; i++)
+    for (int i = 0; i < _qLen; i++) {
         if (_q[i].from != node) _q[w++] = _q[i];
+        else hops = _q[i].hops;
+    }
     _qLen = w;
     bool stopped = false;
     if (busy() && _txTo == node) {
         _txIdx = _txCount = 0;
+        hops = _txHops;
         stopped = true;
     }
+
+    Cancelled *c = cancelledEntry(node, nowMs);
+    if (!c) {
+        // An expired entry, else a free one, else the oldest.
+        int slot = -1;
+        for (int i = 0; i < _cancelledLen && slot < 0; i++)
+            if (!_cancelled[i].pending && nowMs - _cancelled[i].atMs >= CS_CANCEL_WINDOW_MS) slot = i;
+        if (slot < 0 && _cancelledLen < CS_CANCEL_CAP) slot = _cancelledLen++;
+        if (slot < 0) {
+            slot = 0;
+            for (int i = 1; i < _cancelledLen; i++)
+                if (nowMs - _cancelled[i].atMs > nowMs - _cancelled[slot].atMs) slot = i;
+        }
+        c = &_cancelled[slot];
+        c->node = node;
+    }
+    c->atMs = nowMs;
+    c->hops = hops;
+    c->pending = true;
     return stopped || w != before;
 }
 
@@ -229,7 +266,18 @@ bool CsServer::poll(uint32_t nowMs, uint32_t nowUnix, bool timeValid, uint32_t n
                     Outgoing &out) {
     if (_sentAny && (int32_t)(nowMs - _nextSendMs) < 0) return false;
 
-    if (_annLen) {
+    Cancelled *cancel = nullptr;
+    for (int i = 0; i < _cancelledLen && !cancel; i++)
+        if (_cancelled[i].pending) cancel = &_cancelled[i];
+
+    if (cancel) {
+        cancel->pending = false;
+        out.to = cancel->node;
+        out.chanSlot = -1;
+        out.hopLimit = cancel->hops;
+        out.len = encodeCancel(out.payload, sizeof(out.payload));
+        out.reqId = 0;
+    } else if (_annLen) {
         AnnounceTo a = _ann[0];
         memmove(_ann, _ann + 1, sizeof(AnnounceTo) * (size_t)(_annLen - 1));
         _annLen--;

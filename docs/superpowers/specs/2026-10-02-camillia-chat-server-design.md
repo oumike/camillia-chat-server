@@ -57,7 +57,7 @@ The server is on the same region, preset and frequency slot as the mesh it serve
 
 | Message | Sent on | Why |
 |---|---|---|
-| `DISCOVER`, `ANNOUNCE` | The **discovery channel**: fixed name `camillia-cs` and a fixed 16-byte AES key compiled into both firmwares (`45a51ee6e782493ffb9cdb164bd7cdf7`, defined in `src/cs_proto.cpp`) | Any camillia node can find any server without knowing its channels |
+| `DISCOVER`, `ANNOUNCE`, `CANCEL` | The **discovery channel**: fixed name `camillia-cs` and a fixed 16-byte AES key compiled into both firmwares (`45a51ee6e782493ffb9cdb164bd7cdf7`, defined in `src/cs_proto.cpp`) | Any camillia node can find any server without knowing its channels |
 | `REQUEST`, `BATCH` | The **real channel** being synced, encrypted with that channel's key | Only a node holding a channel's key can ask for, or read, its history. This is the only access control in v1 |
 
 A node's channel and a server's channel **match** when both name and key are identical. Matching uses a **channel ID**: the first 4 bytes of `SHA-256(name || key)`, read little-endian. A 1-byte PSK is expanded to Meshtastic's 16-byte default-key form first, so `AQ==` and its expanded key give the same ID. Name alone is not enough, since many meshes have a "LongFast".
@@ -100,6 +100,8 @@ Older servers only read the type byte, so they ignore the list. If several DISCO
 | item count | 1 | |
 | items | | Each: sequence (4), sender (4), packet ID (4), age in seconds (4; `0xFFFFFFFF` = unknown), text length (1), text (≤200) |
 
+**`0x05 CANCEL`** — server → node (unicast), discovery channel, empty body. The server's operator cancelled this node's catch-up: the node ends its current round and sends no more requests until its next scheduled check. Older nodes ignore it. See `2026-12-23-cancel-tells-node-design.md`.
+
 Several short messages are packed into one packet when they fit (12-byte header + 17 bytes per item + text ≤ 231); a 200-byte message goes alone (229 bytes).
 
 ### 4.4 Where "since" comes from — no clocks involved
@@ -132,6 +134,8 @@ The node drops any message it already has (same sender and packet ID), so overla
 4. If packets were lost, the node's cursor is the highest *contiguous* sequence it got, so the next request re-sends the gap.
 
 **Hops.** The server replies with a hop limit equal to the hops the request actually travelled (`hop_start − hop_limit`), capped at its configured **max hops** (default 7). It ignores requests and discovery from further away. The node sends requests with hop limit = hops to the server (learned from `ANNOUNCE`) + 1, capped at 7; for a manually set server it uses 7 until the first reply tells it the distance.
+
+**Cancel.** When the operator cancels a node's catch-up, the server drops its queued requests and transfer and sends `CANCEL` (hop limit = the hops its last request travelled, else max hops). For 2 minutes, any `REQUEST` from that node gets `CANCEL` again instead of a reply. The node, on `CANCEL` from its server during a round, ends the round and schedules the next one 15 minutes later.
 
 **Server load.** The server serves one request at a time from a FIFO queue of up to 24. A full queue drops the request; the node simply tries again on its next scheduled check.
 

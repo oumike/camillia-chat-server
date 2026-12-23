@@ -164,6 +164,21 @@ void test_discover_channel_list() {
     TEST_ASSERT_EQUAL(0, encodeDiscover(buf, sizeof buf, ids, MAX_DISCOVER_CHANNELS + 1));
 }
 
+void test_cancel_is_two_bytes() {
+    uint8_t buf[MAX_PAYLOAD];
+    TEST_ASSERT_EQUAL(2, encodeCancel(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_HEX8(0x01, buf[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x05, buf[1]);
+    Type t;
+    TEST_ASSERT_TRUE(peekType(buf, 2, t));
+    TEST_ASSERT_EQUAL(CANCEL, t);
+    TEST_ASSERT_TRUE(decodeCancel(buf, 2));
+    TEST_ASSERT_FALSE(decodeCancel(buf, 3));        // trailing byte
+    TEST_ASSERT_EQUAL(0, encodeCancel(buf, 1));
+    buf[1] = 6;
+    TEST_ASSERT_FALSE(peekType(buf, 2, t));         // types past CANCEL stay unknown
+}
+
 void test_announce_ten_channels_fits() {
     Announce a{};
     strcpy(a.shortName, "WXYZ");
@@ -185,6 +200,7 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_round_trip_each_type);
     RUN_TEST(test_header_bytes);
+    RUN_TEST(test_cancel_is_two_bytes);
     RUN_TEST(test_max_item_fits);
     RUN_TEST(test_encoders_reject_small_buffer);
     RUN_TEST(test_decode_rejects);

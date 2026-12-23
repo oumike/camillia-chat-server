@@ -41,6 +41,9 @@ void activityDetail(const ActivityEntry &e, const char *chanName, char *out, siz
     case ACT_TX_FAIL:
         snprintf(out, cap, "send FAILED");
         break;
+    case ACT_CANCEL:
+        snprintf(out, cap, "CANCEL sent");
+        break;
     default:
         snprintf(out, cap, "?");
         break;
