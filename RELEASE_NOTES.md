@@ -1,5 +1,7 @@
-### Changed
-- The System Monitor's Requests card shows one row per catch-up instead of one per channel. The wheel fills as each of the node's channels completes (hover it for the list), and the row shows how many channels are done, the channel being sent, and the message count. A catch-up ends when every channel is done or the node goes quiet for 2 minutes.
+### Added
+- A **Backup** tab, left of Config. Export every setting as a YAML file, or import one picked from your computer (replaces every setting and restarts).
+- Node information export: the Backup tab downloads every node the server has heard as JSON, with its ID, long and short name, when it was last heard, and its public key.
 
-### Fixed
-- `scripts/ota-push.sh` refuses to send a test build labelled older than the node's release, which auto-install would have replaced.
+### Changed
+- Firmware updates have their own **Firmware** tab, right of Config. The "Install updates automatically" switch saves as soon as it is flipped, with no restart.
+- The web page is sent in pieces, so it no longer breaks when it grows past 64 KB.
