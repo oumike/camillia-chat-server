@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <functional>
 #include "settings.h"
+#include "node_names.h"
+#include "peer_keys.h"
 
 // onSaved runs after a validated save has been written to NVS.
 // Calls emit once per stored message on `slot`, newest first, with one JSON object.
@@ -21,4 +23,6 @@ void webSetAnnounce(std::function<bool()> announce);
 void webSetPresets(std::function<bool(int, char *, size_t)> apply, std::function<const char *(int)> problem);
 // JSON for GET /requests (System Monitor > Requests).
 void webSetRequests(std::function<String()> requestsJson);
+// Tables behind GET /export-nodes.json (Backup > Node information).
+void webSetNodes(const NodeNames *names, const PeerKeys *keys);
 void webLoop();

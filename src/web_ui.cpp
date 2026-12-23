@@ -6,6 +6,7 @@
 #include "radio_link.h"
 #include "ota_update.h"
 #include "persistence.h"
+#include "node_export.h"
 
 static WebServer               s_server(80);
 static Settings               *s_cfg = nullptr;
@@ -16,6 +17,8 @@ static MessageClearer          s_clearMessages;
 static std::function<String()> s_storageJson;
 static std::function<bool()>   s_announce;
 static std::function<String()> s_requestsJson;
+static const NodeNames *s_names = nullptr;
+static const PeerKeys *s_keys = nullptr;
 static std::function<bool(int, char *, size_t)> s_applyPreset;
 static std::function<const char *(int)>         s_presetProblem;
 
@@ -230,8 +233,10 @@ d.append(meta,el('div','txt',m.text));return d}))}catch(e){$('count').textConten
 async function clr(ch,what){if(!confirm('Delete all stored messages on '+what+'? Nodes will no longer be able to catch up on them.'))return;
 await fetch('/clear',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'ch='+ch});load();stats();status()}
 function show(tab){for(const b of document.querySelectorAll('nav.tabs button'))b.classList.toggle('on',b.dataset.tab==tab);
-$('tabConfig').hidden=tab!='config';$('tabMonitor').hidden=tab!='monitor';$('tabMessages').hidden=tab!='messages';$('savebar').hidden=tab!='config';
-if(tab=='monitor'){stats();reqs();if(last.node)overview(last)}if(tab=='messages')load();history.replaceState(null,'','#'+tab)}
+for(const t of TABS)$('tab'+t[0].toUpperCase()+t.slice(1)).hidden=tab!=t;$('savebar').hidden=tab!='config';
+if(tab=='monitor'){stats();reqs();if(last.node)overview(last)}if(tab=='messages')load();if(tab=='backup')nodeCount();
+history.replaceState(null,'','#'+tab)}
+const TABS=['monitor','messages','backup','config','firmware'];
 for(const b of document.querySelectorAll('nav.tabs button'))b.onclick=()=>show(b.dataset.tab);
 $('ch').onchange=load;$('refresh').onclick=load;
 $('clear1').onclick=()=>$('ch').value!==''&&clr($('ch').value,'#'+$('ch').selectedOptions[0].text);
@@ -276,6 +281,15 @@ $('fwProg').hidden=o.state!='downloading'&&o.state!='verifying';$('fwProg').firs
 $('pVer').lastChild.textContent='v'+o.current+(o.updateAvailable?' \u2192 '+o.latest:'');$('pVer').className='pill '+(o.updateAvailable?'warn':'');
 if(o.state=='installed')setTimeout(()=>location.reload(),20000);
 setTimeout(fw,busy?1000:10000)}catch(e){setTimeout(fw,5000)}}
+{const a=document.querySelector('[name=otaAuto]');a.onchange=async()=>{a.disabled=true;let ok=false;
+try{ok=(await fetch('/ota/auto',{method:'POST',body:new URLSearchParams({on:a.checked?1:0})})).ok}catch(e){}
+if(!ok){a.checked=!a.checked;alert('Could not save the setting.')}a.disabled=false}}
+// Backup
+$('impFile').onchange=async()=>{const f=$('impFile').files[0],imp=$('imp');$('impGo').disabled=!f;$('impName').textContent='';
+if(!f)return;imp.yaml.value=await f.text();$('impName').textContent=f.name}
+$('imp').onsubmit=e=>{if(!confirm('Replace every setting with '+$('impFile').files[0].name+' and restart?'))e.preventDefault();else form.dataset.sub=1};
+async function nodeCount(){try{const n=(await (await fetch('/export-nodes.json?count=1')).json()).count;
+$('nodeN').textContent=n+' node'+(n==1?'':'s')+' known'}catch(e){}}
 async function fwPost(p){await fetch(p,{method:'POST'});setTimeout(fw,300)}
 $('fwCheck').onclick=()=>fwPost('/ota/check');
 $('fwInstall').onclick=()=>{if(confirm('Install '+$('fwLatest').textContent+'? The server restarts when it is done.'))fwPost('/ota/install')};
@@ -298,7 +312,7 @@ b.onclick=async()=>{b.disabled=true;msg.textContent=' Applying…';
 try{const r=await fetch('/preset',{method:'POST',body:new URLSearchParams({id:p.id})});const t=await r.text();
 if(r.ok){form.dataset.sub=1;document.open();document.write(t);document.close();return}msg.textContent=' '+t}catch(e){msg.textContent=' Could not reach the server.'}b.disabled=false};
 info.append(b,msg)}}
-show(['#messages','#config'].includes(location.hash)?location.hash.slice(1):'monitor');status();setInterval(status,5000);fw();
+{const st=$('main').dataset.start,h=location.hash.slice(1);show(TABS.includes(st)?st:TABS.includes(h)?h:'monitor')}status();setInterval(status,5000);fw();
 )JS";
 
 // A JSON string literal, safe inside a <script> (no "</" sequences).
@@ -346,7 +360,9 @@ static String presetsJson() {
     return j + "]";
 }
 
-static String renderPage(const Settings &c, const char *error) {
+// The page's HTML, up to the scripts; sendPage streams the rest.
+// tab: the tab to open on (an error's form), else the URL's #tab or System Monitor.
+static String renderPage(const Settings &c, const char *error, const char *tab) {
     String h;
     h.reserve(36000);
     h += F("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
@@ -364,9 +380,12 @@ static String renderPage(const Settings &c, const char *error) {
            "<span class=\"pill\" id=\"pVer\"><i></i><span></span></span></div></div>"
            "<nav class=\"tabs\"><button data-tab=\"monitor\">System Monitor</button>"
            "<button data-tab=\"messages\">Messages</button>"
-           "<button data-tab=\"config\">Config</button></nav></div></header>"
-           "<main class=\"wrap\"><section id=\"tabConfig\">");
+           "<button data-tab=\"backup\">Backup</button>"
+           "<button data-tab=\"config\">Config</button>"
+           "<button data-tab=\"firmware\">Firmware</button></nav></div></header>");
+    h += String("<main class=\"wrap\" id=\"main\" data-start=\"") + (tab ? tab : "") + "\">";
     if (error && error[0]) h += String("<p class=\"err\">") + esc(error) + "</p>";
+    h += F("<section id=\"tabConfig\" hidden>");
     h += F("<form method=\"post\" action=\"/save\" id=\"cfg\">");
 
     h += F("<div class=\"card\"><h2><span class=\"ico\">&#9673;</span>Identity</h2>"
@@ -475,7 +494,24 @@ static String renderPage(const Settings &c, const char *error) {
     h += textInput("Time zone", "tz", c.tz, 47, "text", "POSIX TZ string, for the screen clock");
     h += F("</div></div>");
 
-    h += F("<div class=\"card\"><h2><span class=\"ico\">&#8679;</span>Firmware</h2>"
+    h += F("</form></section>");
+
+    h += F("<section id=\"tabBackup\" hidden>"
+           "<div class=\"card\"><h2><span class=\"ico\">&#8681;</span>Settings</h2>"
+           "<p class=\"sub\">Every setting as one YAML file. It includes channel keys and passwords: keep it private.</p>"
+           "<div class=\"actions\"><a class=\"btn\" href=\"/export.yaml\">Export settings</a></div>"
+           "<form method=\"post\" action=\"/import\" id=\"imp\">"
+           "<label class=\"field\"><span>Import settings</span><input type=\"file\" id=\"impFile\" "
+           "accept=\".yaml,.yml,text/yaml,text/plain\"></label><input type=\"hidden\" name=\"yaml\">"
+           "<div class=\"actions\"><button type=\"submit\" class=\"btn danger\" id=\"impGo\" disabled>"
+           "Import and restart</button><span class=\"sub\" id=\"impName\"></span></div></form></div>"
+           "<div class=\"card\"><h2><span class=\"ico\">&#9673;</span>Node information</h2>"
+           "<p class=\"sub\">Every node this server has heard a name or public key from: ID, names, "
+           "when it was last heard, and public key.</p>"
+           "<div class=\"actions\"><a class=\"btn\" href=\"/export-nodes.json\">Export nodes (JSON)</a>"
+           "<span class=\"sub\" id=\"nodeN\"></span></div></div></section>");
+
+    h += F("<section id=\"tabFirmware\" hidden><div class=\"card\"><h2><span class=\"ico\">&#8679;</span>Firmware</h2>"
            "<p class=\"sub\">Signed releases from the camillia update server. Each image is checked "
            "against the built-in key before it is installed.</p><div class=\"fw\">"
            "<div class=\"kv\"><span>Installed</span><b id=\"fwCur\">&hellip;</b>"
@@ -488,18 +524,7 @@ static String renderPage(const Settings &c, const char *error) {
            "<span class=\"tag\" id=\"fwMsg\" hidden></span></div>");
     h += toggle("Install updates automatically", "otaAuto", c.otaAutoInstall,
                 "Checks after joining WiFi and then daily; installs a newer stable release and restarts");
-    h += F("</div></form>");
-
-    h += F("<div class=\"card\"><h2><span class=\"ico\">&#8681;</span>Backup</h2>"
-           "<p class=\"sub\">The exported file includes channel keys and passwords.</p>"
-           "<div class=\"actions\"><a class=\"btn\" href=\"/export.yaml\">Export config (YAML)</a></div>"
-           "<form method=\"post\" action=\"/import\">"
-           "<label class=\"field\"><span>Import from file</span><input type=\"file\" "
-           "accept=\".yaml,.yml,text/yaml,text/plain\" "
-           "onchange=\"const f=this.files[0];if(f)f.text().then(t=>this.form.yaml.value=t)\"></label>"
-           "<label class=\"field\"><span>Or paste YAML</span><textarea name=\"yaml\" rows=\"6\" class=\"mono\"></textarea></label>"
-           "<div class=\"actions\"><button type=\"submit\" class=\"btn\">Import and restart</button></div></form></div>"
-           "</section>");
+    h += F("</div></section>");
 
     h += F("<section id=\"tabMonitor\" hidden>"
            "<div class=\"card\"><h2><span class=\"ico\">&#9881;</span>Overview</h2><p class=\"sub\">Live, every 5 seconds.</p>"
@@ -525,12 +550,20 @@ static String renderPage(const Settings &c, const char *error) {
            "<p id=\"count\" class=\"sub\"></p><div class=\"msgs\" id=\"list\"></div></div></section></main>"
            "<div class=\"savebar\" id=\"savebar\"><div class=\"wrap\"><span id=\"saveMsg\">"
            "Saving restarts the server.</span><button type=\"submit\" form=\"cfg\" class=\"btn primary\">"
-           "Save and restart</button></div></div><script>const CP=");
-    h += presetsJson();
-    h += F(";</script><script>");
-    h += kScript;
-    h += F("</script></body></html>");
+           "Save and restart</button></div></div>");
     return h;
+}
+
+// Sent in pieces: one Arduino String tops out at 64 KB, and the whole page is bigger.
+static void sendPage(int code, const Settings &c, const char *error = nullptr, const char *tab = nullptr) {
+    s_server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    s_server.send(code, "text/html", renderPage(c, error, tab));
+    s_server.sendContent("<script>const CP=");
+    s_server.sendContent(presetsJson());
+    s_server.sendContent(";</script><script>");
+    s_server.sendContent(kScript);
+    s_server.sendContent("</script></body></html>");
+    s_server.sendContent("");
 }
 
 static void copyArg(const char *name, char *dst, size_t cap) {
@@ -579,11 +612,10 @@ static void handleSave() {
     n.displayDimAfterSec = (uint16_t)constrain(s_server.arg("dispDim").toInt(), 0, 65535);
     n.displayDimLevel = (uint8_t)constrain(s_server.arg("dispDimLvl").toInt(), 0, 255);
     n.displayPageSec = (uint16_t)constrain(s_server.arg("dispPage").toInt(), 0, 65535);
-    n.otaAutoInstall = s_server.hasArg("otaAuto");
 
     if (!err[0] && settingsValidateDevice(n, err, sizeof err)) persistFits(n, err, sizeof err);
     if (err[0]) {
-        s_server.send(400, "text/html", renderPage(n, err));
+        sendPage(400, n, err, "config");
         return;
     }
     commit(n);
@@ -601,10 +633,44 @@ static void handleImport() {
     if (!settingsFromYaml(s_server.arg("yaml").c_str(), n, kPresetMap, err, sizeof err) ||
         !settingsValidateDevice(n, err, sizeof err) || !persistFits(n, err, sizeof err)) {
         String msg = String("Import failed: ") + err;
-        s_server.send(400, "text/html", renderPage(*s_cfg, msg.c_str()));
+        sendPage(400, *s_cfg, msg.c_str(), "backup");
         return;
     }
     commit(n);
+}
+
+// GET /export-nodes.json: every known node, newest first, streamed one object at a
+// time. ?count=1 answers {"count":n} instead.
+static void handleExportNodes() {
+    static NodeExport list[NODE_EXPORT_CAP];
+    const int n = s_names && s_keys ? nodeExportList(*s_names, *s_keys, millis(), list, NODE_EXPORT_CAP) : 0;
+    if (s_server.hasArg("count")) {
+        s_server.send(200, "application/json", String("{\"count\":") + n + "}");
+        return;
+    }
+    const time_t now = time(nullptr);
+    const bool clockSet = now > 1700000000;
+    String name = String("camillia-cs-") + s_cfg->shortName + "-nodes.json";
+    s_server.sendHeader("Content-Disposition", "attachment; filename=\"" + name + "\"");
+    s_server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    s_server.send(200, "application/json", "[");
+    char json[256];
+    for (int i = 0; i < n; i++) {
+        if (!nodeExportJson(list[i], clockSet, (uint32_t)now, json + 1, sizeof json - 1)) continue;
+        json[0] = i ? ',' : '\n';
+        s_server.sendContent(json);
+    }
+    s_server.sendContent("\n]\n");
+    s_server.sendContent("");
+}
+
+// POST /ota/auto on=0|1: the Firmware tab's auto-install toggle; read live, so no restart.
+static void handleOtaAuto() {
+    Settings n = *s_cfg;
+    n.otaAutoInstall = s_server.arg("on") == "1";
+    *s_cfg = n;
+    settingsSave(n);
+    s_server.send(200, "text/plain", "ok");
 }
 
 static void sendRestarting() {
@@ -712,10 +778,12 @@ void webBegin(Settings *settings, std::function<void()> onSaved, std::function<S
     s_listMessages = listMessages;
     s_onSaved = onSaved;
     s_status = statusJson;
-    s_server.on("/", HTTP_GET, [] { s_server.send(200, "text/html", renderPage(*s_cfg, nullptr)); });
+    s_server.on("/", HTTP_GET, [] { sendPage(200, *s_cfg); });
     s_server.on("/save", HTTP_POST, handleSave);
     s_server.on("/export.yaml", HTTP_GET, handleExport);
     s_server.on("/import", HTTP_POST, handleImport);
+    s_server.on("/export-nodes.json", HTTP_GET, handleExportNodes);
+    s_server.on("/ota/auto", HTTP_POST, handleOtaAuto);
     s_server.on("/preset", HTTP_POST, handlePreset);
     s_server.on("/messages", HTTP_GET, handleMessages);
     s_server.on("/clear", HTTP_POST, handleClear);
@@ -750,6 +818,11 @@ void webBegin(Settings *settings, std::function<void()> onSaved, std::function<S
 void webSetAnnounce(std::function<bool()> announce) { s_announce = announce; }
 
 void webSetRequests(std::function<String()> requestsJson) { s_requestsJson = requestsJson; }
+
+void webSetNodes(const NodeNames *names, const PeerKeys *keys) {
+    s_names = names;
+    s_keys = keys;
+}
 
 void webSetPresets(std::function<bool(int, char *, size_t)> apply, std::function<const char *(int)> problem) {
     s_applyPreset = apply;

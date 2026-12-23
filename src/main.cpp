@@ -749,6 +749,7 @@ void setup() {
     webBegin(&s_settings, [] { s_restartAtMs = millis() + 1500; }, statusJson, listMessages, clearMessages, storageJson);
     webSetAnnounce([] { return s_server.announceBroadcast(); });
     webSetRequests(requestsJson);
+    webSetNodes(&s_names, &s_peerKeys);
     webSetPresets(communityPresetApply, communityPresetProblem);
     otaBegin(&s_settings);
 

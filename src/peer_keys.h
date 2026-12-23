@@ -22,6 +22,11 @@ public:
 
     int count() const { return _count; }
 
+    // Entry i (0 <= i < count()), in no particular order. key valid until the next update().
+    void at(int i, uint32_t &id, uint32_t &lastMs, const uint8_t *&key) const {
+        id = _e[i].id; lastMs = _e[i].lastMs; key = _e[i].key;
+    }
+
     // Bumped whenever a key is added or replaced.
     uint32_t revision() const { return _rev; }
 

@@ -28,6 +28,11 @@ public:
     // Occupied entries.
     int count() const { return _count; }
 
+    // Entry i (0 <= i < count()), in no particular order. Pointers valid until the next update().
+    void at(int i, uint32_t &id, uint32_t &lastMs, const char *&longName, const char *&shortName) const {
+        id = _e[i].id; lastMs = _e[i].lastMs; longName = _e[i].longName; shortName = _e[i].shortName;
+    }
+
     // Bumped whenever an entry is created or changed: a saver compares it with
     // the revision it last wrote.
     uint32_t revision() const { return _rev; }

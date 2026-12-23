@@ -88,6 +88,14 @@ asked for last time. A catch-up ends when every channel is done, or when the
 node goes quiet for 2 minutes; one that stopped early says why: a send failed,
 the node stopped asking, its channel was cleared, or the queue was full. The history lives in RAM and clears on restart.
 
+The **Backup** tab exports every setting as one YAML file (it includes channel
+keys and passwords) and imports one picked from your computer; importing
+replaces every setting and restarts. Its **Node information** card exports
+every node the server has heard a name or public key from as JSON
+(`/export-nodes.json`): node ID, long and short name, when it was last heard
+(Unix time once the clock is set, and seconds ago) and its public key. Node
+information is export only.
+
 ## Global monitoring
 
 Global is camillia-mt's internet chat channel. The server can keep a copy of
@@ -124,11 +132,11 @@ whole configuration as YAML.
 
 ## OTA updates
 
-The **Firmware** card in the web config checks for and installs new stable
+The web config's **Firmware** tab checks for and installs new stable
 releases, from `http://ota.camillia.sumat.org/cs-firmware` (a proxy for this
 repo's GitHub releases). The device checks 20 seconds after joining WiFi and
 then once a day. With **Install updates automatically** on (`ota.autoInstall`
-in the YAML backup), it installs a newer release itself and restarts.
+in the YAML backup; the switch saves as soon as it is flipped), it installs a newer release itself and restarts.
 
 Each release publishes `camillia-chat-server-<env>-<tag>-ota.bin` and a
 detached ECDSA P-256 signature (`.sig`). The device checks that signature
