@@ -1,3 +1,6 @@
-### Added
-- **Cancel** on each active row of the System Monitor's Requests card stops that node's catch-up: its queued requests are dropped, and a reply being sent stops after the current packet. The row moves to the history as **Cancelled**.
-- **Cancel all**, beside the Active heading, stops every active catch-up after you confirm.
+### Changed
+- Cancelling a catch-up on the Requests card now also sends the node a message telling it to stop asking. Older camillia-mt releases ignore this message and stop after one unanswered retry.
+- For 2 minutes after a cancel, any request from that node gets another stop message instead of a reply. After that, the node's next request starts a new catch-up.
+
+### New
+- The activity log shows a "CANCEL sent" entry each time a stop message goes out to a node.
