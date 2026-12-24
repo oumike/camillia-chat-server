@@ -4,7 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum ActivityKind : uint8_t { ACT_DISCOVER, ACT_ANNOUNCE, ACT_REQUEST, ACT_BATCH, ACT_HELD, ACT_TX_FAIL };
+enum ActivityKind : uint8_t { ACT_DISCOVER, ACT_ANNOUNCE, ACT_REQUEST, ACT_BATCH, ACT_HELD, ACT_TX_FAIL,
+                           ACT_CANCEL };
 
 struct ActivityEntry {
     uint32_t uptimeSec, unixTime;   // unixTime 0 = clock unset

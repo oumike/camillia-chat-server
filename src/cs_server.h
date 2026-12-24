@@ -29,6 +29,8 @@ constexpr int CS_ANNOUNCE_CAP   = 8;
 constexpr int CS_MAX_BATCH      = 50;
 constexpr int CS_RECENT_CAP     = 32;        // remembered (from, packetId) of port-256 packets
 constexpr uint32_t CS_RECENT_MS = 600000;    // ...for 10 minutes
+constexpr int CS_CANCEL_CAP          = 8;        // nodes cancelled recently
+constexpr uint32_t CS_CANCEL_WINDOW_MS = 120000; // ...whose requests get CANCEL, not a reply
 
 // Life of one queued REQUEST, for the web monitor. `id` is unique per boot, never 0.
 enum class ReqEvent : uint8_t {
@@ -93,9 +95,11 @@ public:
     // Forget queued and in-progress replies for a store slot (its messages were cleared).
     void clearSlot(int slot);
 
-    // Drop a node's queued requests and stop its transfer if one is under way.
-    // Emits nothing. Returns true if anything was dropped.
-    bool cancelNode(uint32_t node);
+    // Drop a node's queued requests, stop its transfer if one is under way, and
+    // send it a CANCEL (discovery channel). For CS_CANCEL_WINDOW_MS its requests
+    // get another CANCEL instead of being queued. Emits nothing. Returns true if
+    // anything was dropped.
+    bool cancelNode(uint32_t node, uint32_t nowMs);
 
     int  queueLength() const { return _qLen; }
     bool busy() const        { return _txIdx < _txCount; }
@@ -119,6 +123,12 @@ private:
 
     void startNext(uint32_t nowUnix, bool timeValid, uint32_t nowUptimeSec);
     bool seenRecently(uint32_t from, uint32_t packetId, uint32_t nowMs);
+
+    // A node cancelled at atMs; `pending`: a CANCEL to it is waiting to go out.
+    struct Cancelled { uint32_t node; uint32_t atMs; uint8_t hops; bool pending; };
+    Cancelled *cancelledEntry(uint32_t node, uint32_t nowMs);
+    Cancelled _cancelled[CS_CANCEL_CAP] = {};
+    int       _cancelledLen = 0;
 
     struct Recent { uint32_t from, packetId, atMs; };
     Recent _recent[CS_RECENT_CAP];

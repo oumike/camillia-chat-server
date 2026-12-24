@@ -436,12 +436,72 @@ void test_cancel_node_drops_its_queue_and_transfer() {
     TEST_ASSERT_TRUE(rig.poll(0, o));          // transfer to A under way
     rig.request(0xA, 1, 0, 0);                 // A queued again, slot 1
     rig.request(0xB, 0, 0, 0);
-    TEST_ASSERT_FALSE(rig.server.cancelNode(0xC));
-    TEST_ASSERT_TRUE(rig.server.cancelNode(0xA));
+    TEST_ASSERT_FALSE(rig.server.cancelNode(0xC, 0));
+    TEST_ASSERT_TRUE(rig.server.cancelNode(0xA, 0));
     TEST_ASSERT_FALSE(rig.server.busy());
     TEST_ASSERT_EQUAL(1, rig.server.queueLength());
-    TEST_ASSERT_TRUE(rig.poll(3000, o));
+    TEST_ASSERT_TRUE(rig.poll(3000, o));            // the CANCELs go first
+    TEST_ASSERT_TRUE(rig.poll(6000, o));
+    TEST_ASSERT_TRUE(rig.poll(9000, o));
     TEST_ASSERT_EQUAL_HEX32(0xB, o.to);
+    TEST_ASSERT_EQUAL(0, o.chanSlot);
+}
+
+static bool isCancel(const Outgoing &o) { return decodeCancel(o.payload, o.len); }
+
+void test_cancel_tells_the_node() {
+    Rig rig(25, 150);
+    rig.request(0xA, 0, 3, 0);
+    Outgoing o;
+    TEST_ASSERT_TRUE(rig.poll(0, o));
+    rig.request(0xB, 0, 0, 0);
+    rig.server.cancelNode(0xA, 1000);
+    TEST_ASSERT_FALSE(rig.poll(2999, o));          // still inside the packet gap
+    TEST_ASSERT_TRUE(rig.poll(3000, o));
+    TEST_ASSERT_TRUE(isCancel(o));
+    TEST_ASSERT_EQUAL_HEX32(0xA, o.to);
+    TEST_ASSERT_EQUAL(-1, o.chanSlot);             // discovery channel
+    TEST_ASSERT_EQUAL(3, o.hopLimit);              // as far as its request came
+    TEST_ASSERT_EQUAL(0u, o.reqId);
+    TEST_ASSERT_TRUE(rig.poll(6000, o));
+    TEST_ASSERT_FALSE(isCancel(o));
+    TEST_ASSERT_EQUAL_HEX32(0xB, o.to);
+}
+
+void test_cancel_reaches_a_node_between_requests() {
+    Rig rig(0, 5, /*maxHops=*/5);
+    TEST_ASSERT_FALSE(rig.server.cancelNode(0xA, 0));   // nothing queued, still told
+    Outgoing o;
+    TEST_ASSERT_TRUE(rig.poll(0, o));
+    TEST_ASSERT_TRUE(isCancel(o));
+    TEST_ASSERT_EQUAL_HEX32(0xA, o.to);
+    TEST_ASSERT_EQUAL(5, o.hopLimit);              // hops unknown: max hops
+    TEST_ASSERT_FALSE(rig.poll(3000, o));
+}
+
+static int s_events = 0;
+
+void test_requests_inside_cancel_window_get_cancel_again() {
+    Rig rig(5, 5);
+    s_events = 0;
+    ServerConfig cfg;
+    cfg.myNodeId = ME;
+    cfg.onRequest = [](const ReqEventInfo &) { s_events++; };
+    rig.server.begin(cfg, rig.stores, rig.ids, rig.names, 2);
+    rig.server.cancelNode(0xA, 0);
+    Outgoing o;
+    TEST_ASSERT_TRUE(rig.poll(0, o));              // the first CANCEL
+    rig.request(0xA, 0, 2, 0, 10000);              // already on the air
+    rig.request(0xA, 1, 2, 0, 11000);
+    TEST_ASSERT_EQUAL(0, rig.server.queueLength());
+    TEST_ASSERT_EQUAL(0, s_events);                // no new catch-up for the log
+    TEST_ASSERT_TRUE(rig.poll(12000, o));
+    TEST_ASSERT_TRUE(isCancel(o));
+    TEST_ASSERT_EQUAL(2, o.hopLimit);
+    TEST_ASSERT_FALSE(rig.poll(15000, o));         // two requests, one CANCEL
+    rig.request(0xA, 0, 2, 0, CS_CANCEL_WINDOW_MS);   // window over: served
+    TEST_ASSERT_EQUAL(1, rig.server.queueLength());
+    TEST_ASSERT_EQUAL(1, s_events);
 }
 
 void test_ignores_request_addressed_to_other_node() {
@@ -596,6 +656,9 @@ int main() {
     RUN_TEST(test_last_sent_at_tracks_batch_packets);
     RUN_TEST(test_clear_slot_drops_pending_and_active);
     RUN_TEST(test_cancel_node_drops_its_queue_and_transfer);
+    RUN_TEST(test_cancel_tells_the_node);
+    RUN_TEST(test_cancel_reaches_a_node_between_requests);
+    RUN_TEST(test_requests_inside_cancel_window_get_cancel_again);
     RUN_TEST(test_ignores_request_addressed_to_other_node);
     RUN_TEST(test_discover_broadcast_or_to_me_only);
     RUN_TEST(test_relayed_duplicate_request_ignored_after_dequeue);

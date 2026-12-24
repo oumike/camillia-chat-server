@@ -251,7 +251,7 @@ static bool cancelRequests(const char *node) {
     const uint32_t nowUnix = unixNow(), up = millis() / 1000;
     bool any = false;
     auto cancelOne = [&](uint32_t n) {
-        const bool queued = s_server.cancelNode(n);
+        const bool queued = s_server.cancelNode(n, millis());
         if (!s_requests.cancel(n, nowUnix, up) && !queued) return;
         any = true;
         Serial.printf("[cs] catch-up for !%08lx cancelled from the web page\n", (unsigned long)n);
@@ -355,7 +355,8 @@ static TxInfo logOutgoing(const Outgoing &o, bool ok) {
             return info;
         }
     }
-    Serial.printf("[cs] tx ANNOUNCE to !%08x hops %u, %u bytes %s\n", (unsigned)o.to, o.hopLimit,
+    Serial.printf("[cs] tx %s to !%08x hops %u, %u bytes %s\n",
+                  csp::decodeCancel(o.payload, o.len) ? "CANCEL" : "ANNOUNCE", (unsigned)o.to, o.hopLimit,
                   (unsigned)o.len, ok ? "ok" : "FAILED");
     return info;
 }
@@ -386,7 +387,7 @@ static void serveLoop(uint32_t nowMs) {
 
     if (!ok) logActivity(ACT_TX_FAIL, out.to, out.chanSlot);
     if (!tx.isBatch) {
-        if (ok) logActivity(ACT_ANNOUNCE, out.to, -1);
+        if (ok) logActivity(csp::decodeCancel(out.payload, out.len) ? ACT_CANCEL : ACT_ANNOUNCE, out.to, -1);
         return;
     }
     // Sum a transfer's packets per (to, slot); one ACT_BATCH when the last goes out.
