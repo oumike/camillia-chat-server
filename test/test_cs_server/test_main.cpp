@@ -202,10 +202,10 @@ struct Rig {
         server.onPacket(from, to, pktId ? pktId : s_pktId++, slot, hops, buf, n, nowMs);
     }
     void discover(uint32_t from, uint8_t hops, uint32_t to = 0xFFFFFFFF, uint32_t pktId = 0,
-                  const uint32_t *ids = nullptr, uint8_t nIds = 0) {
+                  const uint32_t *ids = nullptr, uint8_t nIds = 0, uint32_t nowMs = 0) {
         uint8_t buf[MAX_PAYLOAD];
         size_t n = encodeDiscover(buf, sizeof buf, ids, nIds);
-        server.onPacket(from, to, pktId ? pktId : s_pktId++, -1, hops, buf, n, 0);
+        server.onPacket(from, to, pktId ? pktId : s_pktId++, -1, hops, buf, n, nowMs);
     }
     bool poll(uint32_t nowMs, Outgoing &o) { return server.poll(nowMs, 0, false, nowMs / 1000, o); }
 };
@@ -565,6 +565,60 @@ void test_before_serve_called_before_first_packet() {
     TEST_ASSERT_EQUAL(1, lastSlot);
 }
 
+static uint32_t s_jitterRand = 0;
+
+static void beginJittered(Rig &rig, uint16_t jitterMs, uint32_t randValue) {
+    s_jitterRand = randValue;
+    ServerConfig cfg;
+    strcpy(cfg.shortName, "CSRV");
+    cfg.myNodeId = ME;
+    cfg.announceJitterMs = jitterMs;
+    cfg.random = []() { return s_jitterRand; };
+    rig.server.begin(cfg, rig.stores, rig.ids, rig.names, 2);
+}
+
+// Several servers hear the same broadcast DISCOVER: a random wait keeps
+// their ANNOUNCEs from landing on top of each other.
+void test_broadcast_discover_reply_waits_random_delay() {
+    Rig rig(0, 5);
+    beginJittered(rig, 2000, 4000 + 1234);   // 5234 % 2001 = 1232
+    rig.discover(0xA, 1, 0xFFFFFFFF, 0, nullptr, 0, /*nowMs=*/100);
+    Outgoing o;
+    TEST_ASSERT_FALSE(rig.poll(1331, o));
+    TEST_ASSERT_TRUE(rig.poll(1332, o));
+    TEST_ASSERT_EQUAL_HEX32(0xA, o.to);
+}
+
+void test_discover_to_me_replies_without_delay() {
+    Rig rig(0, 5);
+    beginJittered(rig, 2000, 1500);
+    rig.discover(0xA, 1, ME, 0, nullptr, 0, 100);
+    Outgoing o;
+    TEST_ASSERT_TRUE(rig.poll(100, o));
+}
+
+void test_waiting_announce_does_not_hold_up_a_transfer() {
+    Rig rig(3, 5);
+    beginJittered(rig, 2000, 1500);
+    rig.discover(0xB, 1, 0xFFFFFFFF, 0, nullptr, 0, 0);
+    rig.request(0xA, 0, 0, 0);
+    Outgoing o;
+    TEST_ASSERT_TRUE(rig.poll(0, o));
+    TEST_ASSERT_EQUAL_HEX32(0xA, o.to);       // the batch, not the ANNOUNCE
+    TEST_ASSERT_TRUE(rig.poll(3000, o));
+    TEST_ASSERT_EQUAL_HEX32(0xB, o.to);
+}
+
+// A DISCOVER heard directly (0 hops) still gets a reply a relay may repeat,
+// in case the direct copy is lost.
+void test_direct_discover_reply_hop_limit_at_least_one() {
+    Rig rig(0, 5);
+    rig.discover(0xA, 0);
+    Outgoing o;
+    TEST_ASSERT_TRUE(rig.poll(0, o));
+    TEST_ASSERT_EQUAL(1, o.hopLimit);
+}
+
 static ReqEventInfo s_ev[16];
 static int s_evN = 0;
 
@@ -669,5 +723,9 @@ int main() {
     RUN_TEST(test_request_events_follow_a_transfer);
     RUN_TEST(test_request_event_dropped_when_queue_full);
     RUN_TEST(test_discover_event_names_shared_slots);
+    RUN_TEST(test_broadcast_discover_reply_waits_random_delay);
+    RUN_TEST(test_discover_to_me_replies_without_delay);
+    RUN_TEST(test_waiting_announce_does_not_hold_up_a_transfer);
+    RUN_TEST(test_direct_discover_reply_hop_limit_at_least_one);
     return UNITY_END();
 }

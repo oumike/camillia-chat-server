@@ -62,6 +62,10 @@ struct ServerConfig {
     // and can never be reused for a different message after a power cut.
     std::function<void(int slot)> beforeServe;
     std::function<void(const ReqEventInfo &)> onRequest;
+    // A reply to a broadcast DISCOVER waits random() % (announceJitterMs + 1) ms,
+    // so servers that heard the same DISCOVER don't answer on top of each other.
+    uint16_t announceJitterMs = 0;
+    std::function<uint32_t()> random;
 };
 
 struct Outgoing {
@@ -118,11 +122,13 @@ private:
     struct AnnounceTo {
         uint32_t to; uint8_t hops; bool hasList; uint8_t n;
         uint32_t ids[csp::MAX_DISCOVER_CHANNELS];
+        bool waits; uint32_t dueMs;   // if waits, not sent before dueMs
     };
     void buildAnnounce(const AnnounceTo &a, csp::Announce &out) const;
 
     void startNext(uint32_t nowUnix, bool timeValid, uint32_t nowUptimeSec);
     bool seenRecently(uint32_t from, uint32_t packetId, uint32_t nowMs);
+    int  dueAnnounce(uint32_t nowMs) const;   // index of the first ANNOUNCE ready to send, or -1
 
     // A node cancelled at atMs; `pending`: a CANCEL to it is waiting to go out.
     struct Cancelled { uint32_t node; uint32_t atMs; uint8_t hops; bool pending; };
