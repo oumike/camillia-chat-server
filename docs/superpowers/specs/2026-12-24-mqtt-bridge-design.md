@@ -110,7 +110,7 @@ the status page next to the other MQTT counters. *My call:* 10%.
 - Validation fails with "MQTT bridge needs MQTT enabled" when the bridge is on
   and MQTT is off.
 - The setting is plumbed through the same places as `globalMonitor`:
-  - YAML backup/restore (`mqttBridge: true|false`)
+  - YAML backup/restore (`bridge: true|false` under `mqtt:`)
   - USB cfg CLI
   - web UI toggle on the MQTT card
 
