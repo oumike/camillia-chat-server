@@ -8,6 +8,7 @@
 #include "battery.h"
 #include "battery_level.h"
 #include "board_init.h"
+#include "bridge_rules.h"
 #include "cfg_cli.h"
 #include "channel_store.h"
 #include "community_preset_lines.h"
@@ -48,6 +49,7 @@ static ChannelStore s_stores[CS_MAX_STORES];
 static StoredMsg   *s_listBuf = nullptr;   // PSRAM scratch for the Messages tab
 static CsServer      s_server;
 static AirtimeBudget s_airtime;
+static uint32_t s_bridgeUp = 0, s_bridgeDown = 0, s_bridgeDup = 0, s_bridgeAirtime = 0;  // MQTT bridge
 static uint8_t       s_dutyLimitPct = 100;    // 10 in EU regions
 static NodeNames     s_names;
 static PeerKeys      s_peerKeys;
@@ -150,6 +152,9 @@ static String statusJson() {
                String(millis() / 1000) + ",\"clockSet\":" + (timeValid() ? "true" : "false") + ",\"batteryV\":" + String(batteryVolts(), 2) + ",\"batteryPct\":" + String(batteryPercentFromVolts(batteryVolts())) + ",\"battery\":\"" + kBattNames[batteryStateFromVolts(batteryVolts())] + "\"" + ",\"mqtt\":\"" + mqttState() + "\",\"mqttEnvelopes\":" + String(mqttRx) +
                ",\"mqttDecrypted\":" + String(mqttDec) + ",\"mqttDropped\":" + mqttDiagJson() + ",\"global\":{\"state\":\"" + globalState() +
                "\",\"received\":" + String(globalRx) + ",\"decrypted\":" + String(globalDec) +
+               "},\"bridge\":{\"on\":" + ((s_settings.mqttEnabled && s_settings.mqttBridge) ? "true" : "false") +
+               ",\"up\":" + String(s_bridgeUp) + ",\"down\":" + String(s_bridgeDown) + ",\"dup\":" +
+               String(s_bridgeDup) + ",\"airtime\":" + String(s_bridgeAirtime) +
                "},\"lastSent\":" + lastSentJson() +
                ",\"channels\":[";
     for (int i = 0; i < monitoredSlots(s_settings); i++) {
@@ -702,6 +707,71 @@ static void answerNodeInfoRequest(const MeshPacket &pkt) {
 // next DM it sends gets through.
 static void onPkiNoKey(uint32_t from) { sendNodeInfoTo(from, 0, true, "need its key"); }
 
+// ── MQTT bridge (docs/superpowers/specs/2026-12-24-mqtt-bridge-design.md) ──
+static RecentSet s_bridgeSeen;       // (from, id) heard on LoRa, uplinked or downlinked
+static RecentSet s_loraNodes;        // senders heard over LoRa
+static constexpr uint8_t kBridgeAirtimePct = 10;
+
+static BridgeHdr bridgeHdr(const MeshHdr &h) {
+    BridgeHdr b;
+    b.to = h.to;
+    b.from = h.from;
+    b.id = h.id;
+    b.flags = h.flags;
+    b.channel = h.channel;
+    return b;
+}
+
+// Every frame heard over LoRa: publish the ones the bridge carries, and
+// remember all of them so the broker's copies are not sent back on air.
+static void bridgeHeard(const MeshPacket &pkt) {
+    s_loraNodes.add(pkt.hdr.from);
+    const uint64_t key = packetKey(pkt.hdr.from, pkt.hdr.id);
+    if (s_bridgeSeen.contains(key) || !pkt.rawLen) {
+        s_bridgeSeen.add(key);
+        return;
+    }
+    s_bridgeSeen.add(key);
+    const int slot = pkt.decrypted ? slotForPacket(pkt) : -2;
+    bool ok = true;
+    if (slot >= 0) {
+        uint8_t plain[256];
+        if (decryptPacket(pkt.hdr, pkt.rawCipher, plain, pkt.rawLen) >= 0) ok = dataOkToMqtt(plain, pkt.rawLen);
+    }
+    const Uplink kind = uplinkKind(bridgeHdr(pkt.hdr), slot, pkt.rawLen, s_nodeId, ok);
+    if (kind == Uplink::None) return;
+    const char *chan = kind == Uplink::Pki ? "PKI" : s_settings.ch[slot].name;
+    if (mqttPublishEnvelope(pkt.hdr, pkt.rawCipher, pkt.rawLen, pkt.snr, (int32_t)pkt.rssi, chan)) {
+        s_bridgeUp++;
+        Serial.printf("[cs] bridge up %s from !%08x id %08x\n", chan, (unsigned)pkt.hdr.from, (unsigned)pkt.hdr.id);
+    }
+}
+
+static void bridgeDownlink(const MeshHdr &hdrIn, const uint8_t *cipher, size_t len, const char *chanName,
+                           uint32_t topicGw) {
+    const bool isPki = chanName && !strcmp(chanName, "PKI");
+    const uint64_t key = packetKey(hdrIn.from, hdrIn.id);
+    const Downlink v = downlinkVerdict(bridgeHdr(hdrIn), isPki, topicGw, s_nodeId, slotForHash(hdrIn.channel) >= 0,
+                                       s_loraNodes.contains(hdrIn.to), s_bridgeSeen.contains(key));
+    if (v == Downlink::Duplicate) s_bridgeDup++;
+    if (v != Downlink::Send) return;
+    const uint32_t now = millis();
+    const uint8_t limit = s_dutyLimitPct < kBridgeAirtimePct ? s_dutyLimitPct : kBridgeAirtimePct;
+    if (!s_airtime.canSend(now, airMsFor(len), limit)) {
+        s_bridgeAirtime++;
+        return;
+    }
+    MeshHdr hdr = hdrIn;
+    hdr.flags = downlinkFlags(hdr.flags);
+    s_bridgeSeen.add(key);
+    if (radioSendRaw(hdr, cipher, len)) {
+        s_airtime.record(now, airMsFor(len));
+        s_bridgeDown++;
+        Serial.printf("[cs] bridge down %s from !%08x id %08x\n", chanName ? chanName : "?", (unsigned)hdr.from,
+                      (unsigned)hdr.id);
+    }
+}
+
 static void ingest(const MeshPacket &pkt, MsgSource source) {
     if (pkt.portnum == NODEINFO_APP && pkt.hdr.from != s_nodeId) {
         UserInfo u;
@@ -795,6 +865,10 @@ void setup() {
     radioSetPeerKeys([](uint32_t id) { return s_peerKeys.find(id); }, onPkiNoKey);
     radioBegin(s_settings, s_nodeId);
     mqttBegin(s_settings, s_nodeId, [](const MeshPacket &p) { ingest(p, SRC_MQTT); });
+    if (s_settings.mqttEnabled && s_settings.mqttBridge) {
+        radioSetHeard(bridgeHeard);
+        mqttSetDownlink(bridgeDownlink);
+    }
     globalBegin(s_settings, s_nodeId, ingestGlobal);
     serverBegin();
     identityBegin(s_settings, s_nodeId);

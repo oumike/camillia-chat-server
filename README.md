@@ -109,6 +109,27 @@ every node the server has heard a name or public key from as JSON
 (Unix time once the clock is set, and seconds ago) and its public key. Node
 information is export only.
 
+## MQTT bridge
+
+With **MQTT bridge** on (MQTT card, or `mqtt.bridge: true` in the YAML config;
+off by default, needs MQTT enabled) the server also links its LoRa mesh to the
+MQTT broker it already uses for storage, the way a Meshtastic node with MQTT
+uplink and downlink does:
+
+- **Uplink:** every packet heard over LoRa on a monitored channel, any port, is
+  published still encrypted to `<root>/2/e/<channel>/!<server id>`. DMs are
+  published to `<root>/2/e/PKI/!<server id>`. Packets the sender marked not OK
+  for MQTT, packets that came from MQTT and the server's own packets are not.
+- **Downlink:** packets the broker carries on a monitored channel are put on
+  the air unchanged, flagged as via MQTT, with at most 3 hops. DMs go out only
+  when their recipient has been heard over LoRa. Packets the server already
+  heard or sent are not repeated, and downlink uses at most 10% airtime (less
+  where the region's duty cycle is lower).
+
+Storage works as before. The Status page shows packets bridged each way, the
+duplicates skipped and the packets dropped for airtime. Discovery and Global
+are never bridged.
+
 ## Global monitoring
 
 Global is camillia-mt's internet chat channel. The server can keep a copy of
@@ -137,8 +158,9 @@ reports `product=cs`, 20 channel slots, the presets this radio can run and the
 logo box. `cfg set ...`, `cfg channels clear` / `cfg set channel` and
 `cfg logo begin` / `data` / `end` stage changes. `cfg commit` saves them,
 clears every channel's history and restarts, and `cfg abort` drops them. `role`
-is refused, and `oktomqtt` is accepted and ignored, since the server never
-publishes.
+is refused, and `oktomqtt` is accepted and ignored: the server has no packets
+of its own to publish. `cfg set mqtt ... bridge=0|1` turns the MQTT bridge on
+or off.
 
 The same USB console also takes `yaml-export` and `yaml-import`, which carry the
 whole configuration as YAML.

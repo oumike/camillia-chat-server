@@ -195,6 +195,7 @@ function overview(s){const last=s.lastSent==null?'never':typeof s.lastSent=='num
 $('ov').replaceChildren(stat('Uptime',dur(s.uptimeSec),s.clockSet?'clock set':'clock not set'),
 stat('Network',s.ip,s.ip.startsWith('AP ')?'config access point':'home WiFi'),
 stat('MQTT',s.mqtt,s.mqttEnvelopes+' received \u00b7 '+s.mqttDecrypted+' decrypted'),
+stat('Bridge',s.bridge.on?'on':'off',s.bridge.on?s.bridge.up+' up \u00b7 '+s.bridge.down+' down \u00b7 '+s.bridge.dup+' dup \u00b7 '+s.bridge.airtime+' airtime drops':'not bridging'),
 stat('Global',s.global.state,s.global.state=='off'?'not monitored':s.global.received+' received \u00b7 '+s.global.decrypted+' decrypted'),
 stat('Battery',s.battery=='absent'?'none':s.battery=='external'?'USB':s.batteryPct+'%',s.battery=='present'?s.batteryV.toFixed(2)+' V':'',s.battery=='present'?s.batteryPct:undefined),
 stat('Last reply sent',last))}

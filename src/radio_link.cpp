@@ -8,6 +8,7 @@ static uint32_t  s_myNodeId = 0;
 static int       s_chanCount = 0;
 static PeerKeyFn s_keyFor = nullptr;
 static NoKeyFn   s_onNoKey = nullptr;
+static HeardFn   s_onHeard = nullptr;
 
 static void setSlot(int i, const char *name, const uint8_t *key, uint8_t keyLen, uint8_t role) {
     ChannelKey &ck = CHANNEL_KEYS[i];
@@ -82,8 +83,11 @@ static bool decryptPkiForUs(MeshPacket &pkt) {
     return true;
 }
 
+void radioSetHeard(HeardFn fn) { s_onHeard = fn; }
+
 bool radioPoll(MeshPacket &pkt) {
     while (Radio.pollRx(pkt)) {
+        if (s_onHeard) s_onHeard(pkt);
         if (pkt.decrypted || decryptPkiForUs(pkt)) return true;
     }
     return false;
@@ -125,6 +129,20 @@ bool settingsValidateDevice(const Settings &s, char *err, size_t cap) {
         return false;
     }
     return true;
+}
+
+int slotForHash(uint8_t hash) {
+    for (int i = 0; i < s_chanCount; i++)
+        if (CHANNEL_KEYS[i].hash == hash) return i;
+    return -2;
+}
+
+bool radioSendRaw(const MeshHdr &hdr, const uint8_t *cipher, size_t len) {
+    uint8_t frame[sizeof(MeshHdr) + 256];
+    if (!cipher || len == 0 || len > 256 - sizeof(MeshHdr)) return false;
+    memcpy(frame, &hdr, sizeof hdr);
+    memcpy(frame + sizeof hdr, cipher, len);
+    return Radio.transmit(frame, sizeof hdr + len);
 }
 
 uint8_t hopsTravelled(const MeshHdr &hdr) {
