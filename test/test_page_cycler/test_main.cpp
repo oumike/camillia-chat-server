@@ -12,7 +12,8 @@ void test_rotates() {
     c.tick(29900, true);  TEST_ASSERT_EQUAL(0, c.page());
     c.tick(30000, true);  TEST_ASSERT_EQUAL(1, c.page());
     c.tick(60000, true);  TEST_ASSERT_EQUAL(2, c.page());
-    c.tick(90000, true);  TEST_ASSERT_EQUAL(0, c.page());
+    c.tick(90000, true);  TEST_ASSERT_EQUAL(3, c.page());
+    c.tick(120000, true); TEST_ASSERT_EQUAL(0, c.page());
 }
 
 void test_tap_advances_and_restarts() {

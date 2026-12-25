@@ -5,6 +5,7 @@
 #include "activity_log.h"
 #include "channel_store.h"
 #include "node_names.h"
+#include "request_log.h"
 #include "settings.h"
 
 struct DisplayStatus {
@@ -34,6 +35,9 @@ struct DisplayStatus {
     // Newest-first copies for pages 2 and 3; only called when the page is shown.
     int (*newestMessages)(StoredMsg *out, int8_t *slots, int max);
     int (*newestActivity)(ActivityEntry *out, int max);
+    // Catch-ups in progress for page 4, in RequestLog::active order; requestCount is all of them.
+    int (*activeRequests)(RoundEntry *out, int max);
+    int         requestCount;
     const char *(*chanName)(int slot);
     const NodeNames *names;
 };

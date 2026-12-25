@@ -1,6 +1,6 @@
 #include "page_cycler.h"
 
-static constexpr int kPages = 3;
+static constexpr int kPages = 4;
 
 void PageCycler::begin(const CyclerConfig &cfg, uint32_t nowMs) {
     _cfg = cfg;

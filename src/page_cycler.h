@@ -9,7 +9,7 @@ public:
     void    begin(const CyclerConfig &cfg, uint32_t nowMs);
     void    tick(uint32_t nowMs, bool onExternalPower);   // advances on timeout, updates the dim state
     void    tap(uint32_t nowMs);                          // wake if dimmed, else advance
-    int     page() const      { return _page; }           // 0, 1, 2
+    int     page() const      { return _page; }           // 0..3
     uint8_t backlight() const { return _level; }          // level to write to the PWM
 
 private:

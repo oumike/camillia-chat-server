@@ -954,6 +954,12 @@ void loop() {
         return newestAcross(s_stores, monitoredSlots(s_settings), out, slots, max);
     };
     st.newestActivity = [](ActivityEntry *out, int max) { return s_activity.copyNewest(out, max); };
+    st.activeRequests = [](RoundEntry *out, int max) {
+        int n = 0;
+        for (; n < max && n < s_requests.activeCount(); n++) out[n] = s_requests.active(n);
+        return n;
+    };
+    st.requestCount = s_requests.activeCount();
     st.chanName = [](int slot) -> const char * { return slotName(slot); };
     st.names = &s_names;
     displayUpdate(st);

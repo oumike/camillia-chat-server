@@ -106,12 +106,14 @@ lv_draw_buf_t  s_logoBuf;
 lv_obj_t *s_main = nullptr;
 lv_obj_t *s_barRight = nullptr;
 lv_obj_t *s_footId = nullptr, *s_footIp = nullptr;
-lv_obj_t *s_dots[3];
-lv_obj_t *s_page[3];
+constexpr int kPageCount = 4;   // health, messages, activity, requests (PageCycler)
+lv_obj_t *s_dots[kPageCount];
+lv_obj_t *s_page[kPageCount];
 lv_obj_t *s_p1[6];                       // page 1 single rows
 lv_obj_t *s_p1Chan[kMaxChanSlots];       // page 1 store rows, in columns
 lv_obj_t *s_msgHead[kMaxFeedRows], *s_msgText[kMaxFeedRows], *s_msgEmpty = nullptr;
 lv_obj_t *s_act[kMaxActRows], *s_actEmpty = nullptr;
+lv_obj_t *s_req[kMaxActRows], *s_reqEmpty = nullptr;
 
 PageCycler s_cycler;
 bool       s_started = false;    // splash over, cycler running
@@ -122,6 +124,7 @@ uint32_t   s_lastFillMs = 0;
 StoredMsg     s_msgs[kMaxFeedRows];
 int8_t        s_msgSlots[kMaxFeedRows];
 ActivityEntry s_acts[kMaxActRows];
+RoundEntry    s_reqs[kMaxActRows];
 
 // ── Colour helpers (blend565 is camillia-mt's) ───────────────────────────────
 constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
@@ -371,9 +374,9 @@ void buildMain() {
     const Fonts F = fonts();
     const int32_t m = kMargin, rowW = kW - 2 * m;
 
-    // Status bar: title left; clock + battery, then three page dots, right.
+    // Status bar: title left; clock + battery, then a dot per page, right.
     const int32_t dot = kTier == 0 ? 6 : kTier == 1 ? 8 : 12, dotGap = dot + dot / 2;
-    const int32_t dotsW = 2 * dotGap + dot + 4;
+    const int32_t dotsW = (kPageCount - 1) * dotGap + dot + 4;
     lv_obj_t *bar = mkBox(s_main, 0, 0, kW, L.barH);
     lv_obj_set_style_bg_color(bar, c565(kPanelBg), 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
@@ -382,7 +385,7 @@ void buildMain() {
     const int32_t rightX = kW * 17 / 32 + 6;
     s_barRight = mkRow(bar, F.small, text, rightX, (L.barH - lh(F.small)) / 2, kW - rightX - dotsW - 6);
     lv_obj_set_style_text_align(s_barRight, LV_TEXT_ALIGN_RIGHT, 0);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < kPageCount; i++) {
         s_dots[i] = mkBox(bar, kW - dotsW + i * dotGap, (L.barH - dot) / 2, dot, dot);
         lv_obj_set_style_radius(s_dots[i], LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_opa(s_dots[i], LV_OPA_COVER, 0);
@@ -399,7 +402,7 @@ void buildMain() {
     s_footIp = mkRow(foot, F.small, text, kW - ipW - m + 2, (L.footH - lh(F.small)) / 2, ipW);
     lv_obj_set_style_text_align(s_footIp, LV_TEXT_ALIGN_RIGHT, 0);
 
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < kPageCount; i++) {
         s_page[i] = mkBox(s_main, 0, L.barH, kW, L.pageH);
         setVisible(s_page[i], false);
     }
@@ -426,6 +429,11 @@ void buildMain() {
     for (int i = 0; i < L.actRows; i++) s_act[i] = mkRow(s_page[2], F.body, text, m, 1 + i * L.actStep, rowW);
     s_actEmpty = mkText(s_page[2], F.big, dim, "No sync activity yet");
     lv_obj_align(s_actEmpty, LV_ALIGN_CENTER, 0, 0);
+
+    // Page 4: catch-ups in progress, one line each.
+    for (int i = 0; i < L.actRows; i++) s_req[i] = mkRow(s_page[3], F.body, text, m, 1 + i * L.actStep, rowW);
+    s_reqEmpty = mkText(s_page[3], F.big, dim, "No catch-ups in progress");
+    lv_obj_align(s_reqEmpty, LV_ALIGN_CENTER, 0, 0);
 }
 
 // ── Fill ─────────────────────────────────────────────────────────────────────
@@ -570,6 +578,28 @@ void fillActivity(const DisplayStatus &st) {
     setVisible(s_actEmpty, n == 0);
 }
 
+void fillRequests(const DisplayStatus &st) {
+    const int total = st.requestCount;
+    // Over the page: the rows that fit, the last one counting the rest.
+    const bool over = total > L.actRows;
+    const int want = over ? L.actRows - 1 : L.actRows;
+    const int n = st.activeRequests ? st.activeRequests(s_reqs, want) : 0;
+    char line[96], name[32];
+    for (int i = 0; i < L.actRows; i++) {
+        const bool more = over && i == n;
+        setVisible(s_req[i], i < n || more);
+        if (more) {
+            snprintf(line, sizeof line, "+%d more", total - n);
+            setText(s_req[i], line);
+        }
+        if (i >= n) continue;
+        nameOf(st, s_reqs[i].node, name, sizeof name);
+        requestLine(name, s_reqs[i].doneMask, s_reqs[i].totalMask, line, sizeof line);
+        setText(s_req[i], line);
+    }
+    setVisible(s_reqEmpty, total == 0);
+}
+
 }  // namespace
 
 bool displayLogoBox(uint16_t &w, uint16_t &h) {
@@ -648,7 +678,7 @@ void displayUpdate(const DisplayStatus &st) {
     const int page = s_cycler.page();
     const bool pageChanged = page != s_shownPage;
     if (pageChanged) {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < kPageCount; i++) {
             setVisible(s_page[i], i == page);
             lv_obj_set_style_bg_color(s_dots[i], i == page ? c565(kAccent) : lv_color_hex(kTextDim), 0);
         }
@@ -660,7 +690,8 @@ void displayUpdate(const DisplayStatus &st) {
         fillFooter(st);
         if (page == 0) fillHealth(st);
         else if (page == 1) fillFeed(st);
-        else fillActivity(st);
+        else if (page == 2) fillActivity(st);
+        else fillRequests(st);
     }
     lv_timer_handler();
 }
