@@ -298,6 +298,11 @@ static void serverBegin() {
         if (s_stores[slot].dirty()) persistSaveNow(s_stores[slot], slot);
     };
     cfg.onRequest = onRequestEvent;
+    // Window several packets long so two servers rarely pick overlapping slots,
+    // capped so a reply to the client's second DISCOVER (15 s) lands inside its 30 s scan.
+    uint32_t jitterMs = 5 * airMsFor(csp::MAX_PAYLOAD);
+    cfg.announceJitterMs = (uint16_t)(jitterMs < 1000 ? 1000 : jitterMs > 12000 ? 12000 : jitterMs);
+    cfg.random = randomU32;
     strncpy(cfg.shortName, s_settings.shortName, sizeof(cfg.shortName) - 1);
     static uint32_t ids[CS_MAX_CHANNELS];
     static char names[CS_MAX_CHANNELS][12];

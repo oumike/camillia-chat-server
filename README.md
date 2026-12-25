@@ -67,6 +67,12 @@ point comes back.
 discovery channel, up to the configured max hops, so camillia nodes that are
 searching pick up this server without waiting for their next DISCOVER.
 
+A reply to a broadcast DISCOVER waits a random 1–12 s (five full-packet
+airtimes for the radio preset), so servers that hear the same DISCOVER don't
+answer on top of each other. A DISCOVER addressed to this server is answered at
+once. Replies may be relayed at least one hop, so a relay can repeat a reply
+whose direct copy was lost.
+
 **Community Preset**, in the Radio card, sets the server up for a local mesh
 (ChiMesh, MichMesh, Freq51 and about 40 more). It sets the region, radio preset,
 frequency slot and channel list as the community publishes them, plus its MQTT

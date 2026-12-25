@@ -107,7 +107,11 @@ void CsServer::onPacket(uint32_t from, uint32_t to, uint32_t packetId, int chanS
     if (t == DISCOVER) {
         AnnounceTo a{};
         a.to = from;
-        a.hops = hopsTravelled;
+        a.hops = hopsTravelled ? hopsTravelled : 1;
+        if (to == 0xFFFFFFFF && _cfg.announceJitterMs && _cfg.random) {
+            a.waits = true;
+            a.dueMs = nowMs + _cfg.random() % ((uint32_t)_cfg.announceJitterMs + 1);
+        }
         if (!decodeDiscover(payload, len, a.ids, a.n, a.hasList)) return;
         if (_cfg.onRequest) {
             Announce ann;
@@ -119,7 +123,12 @@ void CsServer::onPacket(uint32_t from, uint32_t to, uint32_t packetId, int chanS
             emit(e);
         }
         for (int i = 0; i < _annLen; i++) {
-            if (_ann[i].to == from) { _ann[i] = a; return; }   // newest list wins
+            if (_ann[i].to == from) {   // newest list wins, keeping its place in time
+                a.waits = _ann[i].waits;
+                a.dueMs = _ann[i].dueMs;
+                _ann[i] = a;
+                return;
+            }
         }
         if (_annLen < CS_ANNOUNCE_CAP) _ann[_annLen++] = a;
         return;
@@ -262,6 +271,12 @@ bool CsServer::cancelNode(uint32_t node, uint32_t nowMs) {
     return stopped || w != before;
 }
 
+int CsServer::dueAnnounce(uint32_t nowMs) const {
+    for (int i = 0; i < _annLen; i++)
+        if (!_ann[i].waits || (int32_t)(nowMs - _ann[i].dueMs) >= 0) return i;
+    return -1;
+}
+
 bool CsServer::poll(uint32_t nowMs, uint32_t nowUnix, bool timeValid, uint32_t nowUptimeSec,
                     Outgoing &out) {
     if (_sentAny && (int32_t)(nowMs - _nextSendMs) < 0) return false;
@@ -277,9 +292,9 @@ bool CsServer::poll(uint32_t nowMs, uint32_t nowUnix, bool timeValid, uint32_t n
         out.hopLimit = cancel->hops;
         out.len = encodeCancel(out.payload, sizeof(out.payload));
         out.reqId = 0;
-    } else if (_annLen) {
-        AnnounceTo a = _ann[0];
-        memmove(_ann, _ann + 1, sizeof(AnnounceTo) * (size_t)(_annLen - 1));
+    } else if (int ai = dueAnnounce(nowMs); ai >= 0) {
+        AnnounceTo a = _ann[ai];
+        memmove(_ann + ai, _ann + ai + 1, sizeof(AnnounceTo) * (size_t)(_annLen - ai - 1));
         _annLen--;
         out.to = a.to;
         out.chanSlot = -1;
