@@ -5,10 +5,11 @@
 #include "settings_yaml.h"
 #include "radio_link.h"
 #include "ota_update.h"
+#include "web_port.h"
 #include "persistence.h"
 #include "node_export.h"
 
-static WebServer               s_server(80);
+static WebServer               s_server(WEB_PORT_DEFAULT);   // begin() takes webPortLoad()
 static Settings               *s_cfg = nullptr;
 static std::function<void()>   s_onSaved;
 static std::function<String()> s_status;
@@ -828,7 +829,7 @@ void webBegin(Settings *settings, std::function<void()> onSaved, std::function<S
     s_server.on("/status", HTTP_GET, [] {
         s_server.send(200, "application/json", s_status ? s_status() : String("{}"));
     });
-    s_server.begin();
+    s_server.begin(webPortLoad());
 }
 
 void webSetAnnounce(std::function<bool()> announce) { s_announce = announce; }

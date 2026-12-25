@@ -92,6 +92,10 @@ static bool pagerPrimeLoRaRail(bool invertDirSense) {
 #include "hal/tdisplay_p4_io.h"
 #endif
 
+#if defined(DEVICE_CARDPUTER_ZERO)
+#include "hal/linux_board.h"
+#endif
+
 volatile bool MeshRadio::_rxFlag = false;
 MeshRadio Radio;
 static constexpr bool kVerboseRadioIo = false;
@@ -303,6 +307,16 @@ bool MeshRadio::init(uint8_t txPower, bool rxBoostedGain) {
         ioexp.digitalWrite(0, true);
         Serial.println("[radio] enabled Cardputer Cap LoRa-1262 IO expander");
     }
+#elif defined(DEVICE_CARDPUTER_ZERO)
+    if (!linuxCapPowerOn() || !linuxCapArmRfSwitch()) {
+        Serial.println("[radio] CardputerZero cap bring-up failed");
+        return false;
+    }
+    Serial.println("[radio] enabled CardputerZero Cap LoRa-1262 power and RF switch");
+    if (!_hal.claimRadioLines(LORA_RST, LORA_DIO1, LORA_BUSY)) {
+        Serial.println("[radio] CardputerZero GPIO unavailable; radio disabled. Check for other LoRa apps or stale GPIO exports.");
+        return false;
+    }
 #endif
 
 #if (LORA_FEM_POWER_PIN >= 0)
@@ -349,6 +363,8 @@ bool MeshRadio::init(uint8_t txPower, bool rxBoostedGain) {
             Serial.println("[radio] target=tdeck (expected pins: CS9 DIO1=45 RST17 BUSY13)");
 #elif defined(DEVICE_TDECK_PRO)
             Serial.println("[radio] target=tdeck-pro (expected pins: CS3 DIO1=5 RST4 BUSY6 EN46)");
+#elif defined(DEVICE_CARDPUTER_ZERO)
+            Serial.println("[radio] target=cardputer-zero (spidev0.1, DIO1=23 RST=26 BUSY=22; cap power via ext_5v_out)");
 #elif defined(DEVICE_CARDPUTER_LORA_HAT)
             Serial.println("[radio] target=cardputer-cap (board IO expander must be enabled before SX1262 init)");
 #elif defined(DEVICE_HELTEC_V4_EXPANSION)
