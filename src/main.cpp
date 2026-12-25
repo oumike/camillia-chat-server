@@ -725,7 +725,7 @@ static BridgeHdr bridgeHdr(const MeshHdr &h) {
 // Every frame heard over LoRa: publish the ones the bridge carries, and
 // remember all of them so the broker's copies are not sent back on air.
 static void bridgeHeard(const MeshPacket &pkt) {
-    s_loraNodes.add(pkt.hdr.from);
+    if (senderIsLocal(pkt.hdr.flags)) s_loraNodes.add(pkt.hdr.from);
     const uint64_t key = packetKey(pkt.hdr.from, pkt.hdr.id);
     if (s_bridgeSeen.contains(key) || !pkt.rawLen) {
         s_bridgeSeen.add(key);
@@ -763,6 +763,10 @@ static void bridgeDownlink(const MeshHdr &hdrIn, const uint8_t *cipher, size_t l
     }
     MeshHdr hdr = hdrIn;
     hdr.flags = downlinkFlags(hdr.flags);
+    // The next-hop and relay bytes belong to the mesh the packet came from;
+    // here it floods from this server.
+    hdr.next_hop = 0;
+    hdr.relay_node = (uint8_t)(s_nodeId & 0xFF);
     s_bridgeSeen.add(key);
     if (radioSendRaw(hdr, cipher, len)) {
         s_airtime.record(now, airMsFor(len));

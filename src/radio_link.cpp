@@ -139,7 +139,7 @@ int slotForHash(uint8_t hash) {
 
 bool radioSendRaw(const MeshHdr &hdr, const uint8_t *cipher, size_t len) {
     uint8_t frame[sizeof(MeshHdr) + 256];
-    if (!cipher || len == 0 || len > 256 - sizeof(MeshHdr)) return false;
+    if (!cipher || len == 0 || len > 255 - sizeof(MeshHdr)) return false;
     memcpy(frame, &hdr, sizeof hdr);
     memcpy(frame + sizeof hdr, cipher, len);
     return Radio.transmit(frame, sizeof hdr + len);

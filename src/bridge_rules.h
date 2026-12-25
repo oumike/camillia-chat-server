@@ -47,3 +47,7 @@ Downlink downlinkVerdict(const BridgeHdr &h, bool isPki, uint32_t topicGw, uint3
                          bool chanMonitored, bool destHeard, bool seen);
 // Hop limit capped at BRIDGE_MAX_HOPS, hop_start and other bits kept, via_mqtt set.
 uint8_t downlinkFlags(uint8_t flags);
+
+// Whether a LoRa frame shows its sender is on this mesh: false for via-MQTT
+// copies, which another gateway (or this one) put on the air.
+inline bool senderIsLocal(uint8_t flags) { return !(flags & BRIDGE_VIA_MQTT); }

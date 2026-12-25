@@ -99,6 +99,12 @@ void test_downlink_flags() {
     TEST_ASSERT_EQUAL_HEX8(0x7A, downlinkFlags(0x6A));   // want-ack bit kept
 }
 
+// A sender heard only through a via-MQTT copy is not a LoRa neighbour.
+static void test_mqtt_relayed_sender_not_local() {
+    TEST_ASSERT_TRUE(senderIsLocal(0x63));
+    TEST_ASSERT_FALSE(senderIsLocal(0x63 | BRIDGE_VIA_MQTT));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_recent_set_remembers_and_evicts_oldest);
@@ -110,5 +116,6 @@ int main() {
     RUN_TEST(test_downlink_verdict);
     RUN_TEST(test_lora_heard_packet_is_not_downlinked);
     RUN_TEST(test_downlink_flags);
+    RUN_TEST(test_mqtt_relayed_sender_not_local);
     return UNITY_END();
 }
