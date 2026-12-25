@@ -1,0 +1,7 @@
+#!/bin/sh
+# Launcher entry for the camillia chat server. Runs the app and keeps the last
+# run's log next to its data, for bug reports.
+dir="${CS_HOME:-$HOME/.config/camillia-chat-server}"
+mkdir -p "$dir"
+/usr/share/APPLaunch/bin/camillia-chat-server >"$dir/app.log" 2>&1
+echo "exit=$?" >>"$dir/app.log"

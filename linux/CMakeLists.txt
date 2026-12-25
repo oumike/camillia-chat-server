@@ -147,3 +147,28 @@ target_include_directories(camillia-chat-server PRIVATE ${SHIM} ${ACORE_DIR}
 target_compile_options(camillia-chat-server PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17>)
 target_link_libraries(camillia-chat-server PRIVATE lvgl radiolib mtcrypto
   ${MBEDTLS} ${MBEDX509} ${MBEDCRYPTO} Threads::Threads m)
+
+# The .deb (linux/build.sh --deb): installs under /usr/share/APPLaunch, where
+# the CardputerZero launcher finds its apps.
+string(REGEX REPLACE "^v" "" APP_DEB_VERSION "${APP_VERSION}")
+set(ICON share/images/camillia-chat-server.png)   # relative to /usr/share/APPLaunch
+configure_file(install/camillia-chat-server.desktop ${CMAKE_CURRENT_BINARY_DIR}/camillia-chat-server.desktop @ONLY)
+install(TARGETS camillia-chat-server RUNTIME DESTINATION share/APPLaunch/bin)
+install(PROGRAMS install/camillia-chat-server-launch DESTINATION share/APPLaunch/bin)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/camillia-chat-server.desktop DESTINATION share/APPLaunch/applications)
+install(FILES install/camillia-chat-server.png DESTINATION share/APPLaunch/share/images)
+set(CPACK_GENERATOR DEB)
+set(CPACK_PACKAGE_NAME camillia-chat-server)
+set(CPACK_PACKAGE_VERSION "${APP_DEB_VERSION}")
+set(CPACK_PACKAGE_FILE_NAME "camillia-chat-server-cardputer-zero-${APP_VERSION}_arm64")
+set(CPACK_PACKAGING_INSTALL_PREFIX /usr)
+set(CPACK_PACKAGE_CONTACT "oumike <michael.cojocari@gmail.com>")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "camillia chat server: LoRa store-and-forward chat on the Cap LoRa-1262")
+set(CPACK_DEBIAN_PACKAGE_DESCRIPTION
+  "Stores Meshtastic channel messages and serves them to camillia nodes that ask\n to catch up, with an MQTT bridge and a web config, on the M5Stack CardputerZero.")
+set(CPACK_DEBIAN_PACKAGE_SECTION APPLaunch)
+set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE arm64)
+set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/oumike/camillia-chat-server")
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_STRIP_FILES ON)
+include(CPack)
