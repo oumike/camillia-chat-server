@@ -171,13 +171,14 @@ struct RxHealth {
     uint32_t crcErr;      // arrived, failed CRC — heard but damaged
     uint32_t badLen;      // IRQ with a length no packet can have
     uint32_t readErr;     // the buffer read itself failed
+    uint32_t noCrc;       // header said the frame carries no CRC: dropped
     uint32_t wrapped;     // LR11x0 only: packets whose tail wrapped the RX ring
 };
 RxHealth sRx = {};
 } // namespace
 
 void MeshRadio::logRxHealth(const char *why) {
-    Serial.printf("[radio] rx health (%s): irq=%lu ok=%lu crcErr=%lu badLen=%lu readErr=%lu"
+    Serial.printf("[radio] rx health (%s): irq=%lu ok=%lu crcErr=%lu badLen=%lu readErr=%lu noCrc=%lu"
 #if MESH_RADIO_IS_LR11XX
                   " wrapped=%lu"
 #endif
@@ -185,7 +186,7 @@ void MeshRadio::logRxHealth(const char *why) {
                   why ? why : "-",
                   (unsigned long)sRx.irqs, (unsigned long)sRx.good,
                   (unsigned long)sRx.crcErr, (unsigned long)sRx.badLen,
-                  (unsigned long)sRx.readErr
+                  (unsigned long)sRx.readErr, (unsigned long)sRx.noCrc
 #if MESH_RADIO_IS_LR11XX
                   , (unsigned long)sRx.wrapped
 #endif
@@ -600,6 +601,19 @@ bool MeshRadio::pollRx(MeshPacket &pkt) {
     if (!_rxFlag) return false;
     _rxFlag = false;
     sRx.irqs++;
+
+    // Every Meshtastic sender sets the payload CRC, so a frame whose header says
+    // it has none is noise that decoded as a header; without a CRC nothing caught
+    // its damage. Dropped as 2.8.4 does (meshtastic/firmware#12790).
+    bool hasCrc = true;
+    if (_radio.getLoRaRxHeaderInfo(nullptr, &hasCrc) == RADIOLIB_ERR_NONE && !hasCrc) {
+        sRx.noCrc++;
+#if MESH_RADIO_IS_LR11XX
+        _radio.standby();
+#endif
+        _armRx();
+        return false;
+    }
 
     uint8_t buf[256];
 #if MESH_RADIO_IS_LR11XX
