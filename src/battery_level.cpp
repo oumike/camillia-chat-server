@@ -1,4 +1,5 @@
 #include "battery_level.h"
+#include <string.h>
 
 namespace {
 struct CurvePt { float v; uint8_t pct; };
@@ -28,5 +29,12 @@ uint8_t batteryPercentFromVolts(float v) {
 BatteryState batteryStateFromVolts(float v) {
     if (v < 2.5f) return BATT_ABSENT;
     if (v > 4.30f) return BATT_EXTERNAL;
+    return BATT_PRESENT;
+}
+
+BatteryState batteryStateFromStatus(const char *status, bool present) {
+    if (!status || !present) return BATT_ABSENT;
+    if (!strncmp(status, "Charging", 8) || !strncmp(status, "Full", 4) || !strncmp(status, "Not charging", 12))
+        return BATT_EXTERNAL;
     return BATT_PRESENT;
 }

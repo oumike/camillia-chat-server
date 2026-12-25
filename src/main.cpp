@@ -74,6 +74,23 @@ static uint32_t nodeIdFromMac() {
 
 static uint32_t randomU32() { return esp_random(); }
 
+// Battery percent and state: the fuel gauge's where the system has one, else
+// from the cell voltage.
+static uint8_t battPct() {
+#if defined(DEVICE_CARDPUTER_ZERO)
+    return batteryGaugePercent();
+#else
+    return batteryPercentFromVolts(batteryVolts());
+#endif
+}
+static BatteryState battState() {
+#if defined(DEVICE_CARDPUTER_ZERO)
+    return batteryGaugeState();
+#else
+    return batteryStateFromVolts(batteryVolts());
+#endif
+}
+
 static bool timeValid() { return time(nullptr) > 1700000000; }
 
 static String ipText() {
@@ -165,7 +182,7 @@ static String statusJson() {
     globalCounters(globalRx, globalDec);
     String j = "{\"node\":\"" + String(s_settings.longName) + "\",\"nodeId\":\"!" +
                String(s_nodeId, HEX) + "\",\"ip\":\"" + ipText() + "\",\"uptimeSec\":" +
-               String(millis() / 1000) + ",\"clockSet\":" + (timeValid() ? "true" : "false") + ",\"batteryV\":" + String(batteryVolts(), 2) + ",\"batteryPct\":" + String(batteryPercentFromVolts(batteryVolts())) + ",\"battery\":\"" + kBattNames[batteryStateFromVolts(batteryVolts())] + "\"" + ",\"mqtt\":\"" + mqttState() + "\",\"mqttEnvelopes\":" + String(mqttRx) +
+               String(millis() / 1000) + ",\"clockSet\":" + (timeValid() ? "true" : "false") + ",\"batteryV\":" + String(batteryVolts(), 2) + ",\"batteryPct\":" + String(battPct()) + ",\"battery\":\"" + kBattNames[battState()] + "\"" + ",\"mqtt\":\"" + mqttState() + "\",\"mqttEnvelopes\":" + String(mqttRx) +
                ",\"mqttDecrypted\":" + String(mqttDec) + ",\"mqttDropped\":" + mqttDiagJson() + ",\"global\":{\"state\":\"" + globalState() +
                "\",\"received\":" + String(globalRx) + ",\"decrypted\":" + String(globalDec) +
                "},\"bridge\":{\"on\":" + ((s_settings.mqttEnabled && s_settings.mqttBridge) ? "true" : "false") +
@@ -635,7 +652,7 @@ static String statusText() {
     snprintf(buf, sizeof buf, "up %lud%luh%lum", (unsigned long)(up / 86400), (unsigned long)(up / 3600 % 24),
              (unsigned long)(up / 60 % 60));
     String t = String(s_settings.longName) + ": " + buf;
-    if (batteryStateFromVolts(batteryVolts()) == BATT_PRESENT) t += ", batt " + String(batteryPercentFromVolts(batteryVolts())) + "%";
+    if (battState() == BATT_PRESENT) t += ", batt " + String(battPct()) + "%";
     t += String(", mqtt ") + mqttState() + ", air " +
          String(100.0f * s_airtime.usedMs(millis()) / AirtimeBudget::WINDOW_MS, 1) + "%";
     for (int i = 0; i < s_settings.chanCount; i++)
@@ -948,8 +965,8 @@ void loop() {
     snprintf(st.ip, sizeof st.ip, "%s", ipText().c_str());
     st.mqtt = mqttState();
     for (int i = 0; i < monitoredSlots(s_settings); i++) st.storedMessages += s_stores[i].count();
-    st.battState = batteryStateFromVolts(batteryVolts());
-    st.battPct = batteryPercentFromVolts(batteryVolts());
+    st.battState = battState();
+    st.battPct = battPct();
     st.settings = &s_settings;
     st.nodeId = s_nodeId;
     st.uptimeSec = nowMs / 1000;
