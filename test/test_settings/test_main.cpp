@@ -205,11 +205,11 @@ void test_blob_current_and_bad() {
     memcpy(blob, &a, sizeof blob);
     a.otaAutoInstall = true;
     memcpy(blob, &a, sizeof blob);
-    TEST_ASSERT_TRUE(settingsFromBlob(blob, sizeof blob, 10, b));
+    TEST_ASSERT_TRUE(settingsFromBlob(blob, sizeof blob, 11, b));
     TEST_ASSERT_EQUAL_STRING("Cur", b.longName);
     TEST_ASSERT_EQUAL(77, b.displayPageSec);
     TEST_ASSERT_TRUE(b.otaAutoInstall);
-    TEST_ASSERT_FALSE(settingsFromBlob(blob, sizeof blob - 1, 10, b));
+    TEST_ASSERT_FALSE(settingsFromBlob(blob, sizeof blob - 1, 11, b));
     TEST_ASSERT_FALSE(settingsFromBlob(blob, sizeof blob, 8, b));
     TEST_ASSERT_FALSE(settingsFromBlob(blob, sizeof blob, 6, b));
     TEST_ASSERT_FALSE(settingsFromBlob(blob, sizeof blob, 4, b));
@@ -256,6 +256,39 @@ void test_upgrade_v9_blob() {
     TEST_ASSERT_EQUAL(SENDER_FILTER_NAME_KEY, b.senderFilter);
     TEST_ASSERT_TRUE(b.globalMonitor);
     TEST_ASSERT_FALSE(settingsFromBlob((const uint8_t *)&a, SETTINGS_V9_BLOB_LEN - 1, 9, b));
+}
+
+void test_defaults_bridge_off() {
+    Settings s;
+    settingsDefaults(s, 1);
+    TEST_ASSERT_FALSE(s.mqttBridge);
+}
+
+void test_v10_blob_upgrades_bridge_off() {
+    Settings a, b;
+    settingsDefaults(a, 1);
+    strcpy(a.longName, "Ten");
+    a.globalMonitor = false;
+    a.mqttBridge = true;   // not part of a v10 blob
+    memset(&b, 0xEE, sizeof b);
+    TEST_ASSERT_TRUE(settingsFromBlob((const uint8_t *)&a, SETTINGS_V10_BLOB_LEN, 10, b));
+    TEST_ASSERT_EQUAL_STRING("Ten", b.longName);
+    TEST_ASSERT_FALSE(b.globalMonitor);
+    TEST_ASSERT_FALSE(b.mqttBridge);
+    TEST_ASSERT_FALSE(settingsFromBlob((const uint8_t *)&a, SETTINGS_V10_BLOB_LEN - 1, 10, b));
+}
+
+void test_validate_bridge_needs_mqtt() {
+    Settings s;
+    settingsDefaults(s, 1);
+    char err[96] = "";
+    s.mqttBridge = true;
+    s.mqttEnabled = false;
+    TEST_ASSERT_FALSE(settingsValidate(s, err, sizeof err));
+    TEST_ASSERT_NOT_NULL(strstr(err, "MQTT bridge needs MQTT enabled"));
+    s.mqttEnabled = true;
+    strcpy(s.mqttHost, "broker.example");
+    TEST_ASSERT_TRUE_MESSAGE(settingsValidate(s, err, sizeof err), err);
 }
 
 void test_global_slot() {
@@ -316,5 +349,8 @@ int main() {
     RUN_TEST(test_sender_filter_range);
     RUN_TEST(test_upgrade_v9_blob);
     RUN_TEST(test_global_slot);
+    RUN_TEST(test_defaults_bridge_off);
+    RUN_TEST(test_v10_blob_upgrades_bridge_off);
+    RUN_TEST(test_validate_bridge_needs_mqtt);
     return UNITY_END();
 }

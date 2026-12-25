@@ -466,7 +466,8 @@ static String renderPage(const Settings &c, const char *error, const char *tab) 
     h += F("</div></div>");
 
     h += F("<div class=\"card\"><h2><span class=\"ico\">&#8645;</span>MQTT</h2>"
-           "<p class=\"sub\">Receive only: messages heard by the MQTT broker are stored as if heard on air.</p>");
+           "<p class=\"sub\">Messages heard by the MQTT broker are stored as if heard on air. With the bridge on, "
+           "this mesh is also relayed to and from the broker.</p>");
     h += toggle("Enabled", "mqttOn", c.mqttEnabled, "Needs a home WiFi network with internet access");
     h += F("<div class=\"grid\">");
     h += textInput("Broker", "mqttHost", c.mqttHost, 63);
@@ -475,6 +476,9 @@ static String renderPage(const Settings &c, const char *error, const char *tab) 
     h += textInput("Password", "mqttPass", c.mqttPass, 63, "password");
     h += textInput("Topic root", "mqttRoot", c.mqttRoot, 47);
     h += F("</div>");
+    h += toggle("MQTT bridge", "mqttBridge", c.mqttBridge,
+                "Relay this mesh to and from the broker (needs MQTT on): packets heard on monitored channels "
+                "are published still encrypted, and the broker's are sent on air, up to 10% airtime");
     h += toggle("Monitor Global", "globalOn", c.globalMonitor,
                 "Store camillia-mt's internet Global chat. Listen only: the server never sends to Global, "
                 "and Global messages are not served to nodes over LoRa. Needs internet; independent of the "
@@ -606,6 +610,7 @@ static void handleSave() {
     n.senderFilter = (uint8_t)constrain(s_server.arg("senderFilter").toInt(), 0, 255);
     n.mqttEnabled = s_server.hasArg("mqttOn");
     n.globalMonitor = s_server.hasArg("globalOn");
+    n.mqttBridge = s_server.hasArg("mqttBridge");
     copyArg("mqttHost", n.mqttHost, sizeof n.mqttHost);
     n.mqttPort = (uint16_t)s_server.arg("mqttPort").toInt();
     copyArg("mqttUser", n.mqttUser, sizeof n.mqttUser);

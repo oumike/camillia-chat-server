@@ -242,14 +242,16 @@ CfgResult CfgCli::setChannel(const char *args, char *out, size_t cap) {
     return reply(out, cap, "[cfg] ok channel %s staged", idx);
 }
 
-// cfg set mqtt host=<%enc> [port=N] [user=<%enc>] [pass=<%enc>] root=<%enc> [tls=0|1] [enc=0|1]
+// cfg set mqtt host=<%enc> [port=N] [user=<%enc>] [pass=<%enc>] root=<%enc> [tls=0|1] [enc=0|1] [bridge=0|1]
 // camillia-mt's form. Every field is sent each time, so nothing of a previous
-// broker is kept; a staged broker switches MQTT on. The server's ingest has no
+// broker is kept; a staged broker switches MQTT on. bridge is not a broker
+// field: omitted, the bridge setting stays as it was. The server's ingest has no
 // TLS, so tls=1 is refused; enc only matters to a node that uplinks.
 CfgResult CfgCli::setMqtt(const char *args, char *out, size_t cap) {
     char host[sizeof _s.mqttHost] = "", user[sizeof _s.mqttUser] = "", pass[sizeof _s.mqttPass] = "",
          root[sizeof _s.mqttRoot] = "";
     unsigned long port = 1883;
+    int bridge = -1;
     for (const char *p = args; *p;) {
         char tok[160];
         nextWord(p, tok, sizeof tok);
@@ -276,6 +278,9 @@ CfgResult CfgCli::setMqtt(const char *args, char *out, size_t cap) {
             if (strcmp(v, "0")) return reply(out, cap, "[cfg] err mqtt: TLS is not supported");
         } else if (!strcasecmp(k, "enc")) {
             if (strcmp(v, "0") && strcmp(v, "1")) return reply(out, cap, "[cfg] err mqtt: bad enc \"%s\"", v);
+        } else if (!strcasecmp(k, "bridge")) {
+            if (strcmp(v, "0") && strcmp(v, "1")) return reply(out, cap, "[cfg] err mqtt: bad bridge \"%s\"", v);
+            bridge = v[0] == '1';
         } else {
             return reply(out, cap, "[cfg] err mqtt: unknown key \"%s\"", k);
         }
@@ -287,6 +292,7 @@ CfgResult CfgCli::setMqtt(const char *args, char *out, size_t cap) {
     strcpy(_s.mqttRoot, root);
     _s.mqttPort = (uint16_t)port;
     _s.mqttEnabled = true;
+    if (bridge >= 0) _s.mqttBridge = bridge;
     snprintf(out, cap, "[cfg] ok mqtt=%s:%u staged", host, (unsigned)port);
     return CfgResult::Reply;
 }
