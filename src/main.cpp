@@ -173,10 +173,14 @@ static void listMessages(int slot, const std::function<void(const char *)> &emit
     const ChannelStore &st = s_stores[slot];
     int n = st.copyAfter(st.tailSeq() - 1, s_listBuf, cap);
     uint32_t nowUnix = (uint32_t)time(nullptr), up = millis() / 1000;
-    char json[600];
+    char json[768];   // room for a fully escaped node name on top of the text
+    char name[32];
     for (int i = n - 1; i >= 0; i--) {
         uint32_t age = messageAgeSec(s_listBuf[i], nowUnix, timeValid(), up);
-        if (messageJson(s_listBuf[i], age, json, sizeof json)) emit(json);
+        const uint32_t from = s_listBuf[i].from;
+        name[0] = 0;
+        if (s_names.nameParts(from)) s_names.displayName(from, name, sizeof name);
+        if (messageJson(s_listBuf[i], age, json, sizeof json, name)) emit(json);
     }
 }
 

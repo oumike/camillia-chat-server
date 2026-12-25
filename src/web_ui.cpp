@@ -233,7 +233,7 @@ try{const ms=await (await fetch('/messages?ch='+$('ch').value)).json();
 $('count').textContent=ms.length+' stored message'+(ms.length==1?'':'s')+', newest first';
 if(!ms.length){l.replaceChildren(el('div','empty','No messages on this channel yet'));return}
 l.replaceChildren(...ms.map(m=>{const d=el('div','msg'),meta=el('div','meta');
-meta.append(el('b','',m.from),el('span','',when(m)),el('span','tag '+(m.source=='mqtt'?'warn':'ok'),m.source.toUpperCase()),el('span','','#'+m.seq));
+meta.append(el('b','',m.name||m.from));if(m.name)meta.append(el('span','',m.from));meta.append(el('span','',when(m)),el('span','tag '+(m.source=='mqtt'?'warn':'ok'),m.source.toUpperCase()),el('span','','#'+m.seq));
 d.append(meta,el('div','txt',m.text));return d}))}catch(e){$('count').textContent='Could not load messages'}}
 async function clr(ch,what){if(!confirm('Delete all stored messages on '+what+'? Nodes will no longer be able to catch up on them.'))return;
 await fetch('/clear',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'ch='+ch});load();stats();status()}

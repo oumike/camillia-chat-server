@@ -41,6 +41,22 @@ void test_message_json_escapes_text() {
         "\"text\":\"say \\\"hi\\\"\\\\ \\n\\u0001 caf\xC3\xA9 <\\/script>\""));
 }
 
+void test_message_json_includes_known_name() {
+    char out[600];
+    StoredMsg m = msg("hi");
+    messageJson(m, 0, out, sizeof out, "Base \"Camp\"");
+    TEST_ASSERT_NOT_NULL(strstr(out, ",\"from\":\"!deadbeef\",\"name\":\"Base \\\"Camp\\\"\","));
+}
+
+void test_message_json_omits_unknown_name() {
+    char out[600];
+    StoredMsg m = msg("hi");
+    messageJson(m, 0, out, sizeof out, "");
+    TEST_ASSERT_NULL(strstr(out, "\"name\""));
+    messageJson(m, 0, out, sizeof out, nullptr);
+    TEST_ASSERT_NULL(strstr(out, "\"name\""));
+}
+
 void test_message_json_too_small_buffer() {
     char out[20];
     StoredMsg m = msg("hello");
@@ -52,6 +68,8 @@ int main() {
     RUN_TEST(test_message_json_fields);
     RUN_TEST(test_message_json_unknown_age_is_null);
     RUN_TEST(test_message_json_escapes_text);
+    RUN_TEST(test_message_json_includes_known_name);
+    RUN_TEST(test_message_json_omits_unknown_name);
     RUN_TEST(test_message_json_too_small_buffer);
     return UNITY_END();
 }
