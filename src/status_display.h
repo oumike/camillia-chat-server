@@ -55,3 +55,10 @@ void displayUpdate(const DisplayStatus &st);   // redraws at most once a second
 // The splash box a `cfg logo` image is fitted to, for `cfg caps`. False on
 // builds that draw no logo (the OLED and the e-paper).
 bool displayLogoBox(uint16_t &w, uint16_t &h);
+
+#if defined(DEVICE_CARDPUTER_ZERO)
+// Keypad on the status pages (status_display_lvgl.cpp): Esc asks to quit to
+// the launcher, and saving a new web port asks for a restart. main acts on them.
+bool displayQuitRequested();
+bool displayRestartRequested();
+#endif

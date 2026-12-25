@@ -34,6 +34,7 @@
 #include "settings.h"
 #include "settings_yaml.h"
 #include "status_display.h"
+#include "web_port.h"
 #include "web_ui.h"
 
 // mesh_proto externs normally owned by camillia-mt's UI layer. The key pair is
@@ -76,8 +77,17 @@ static uint32_t randomU32() { return esp_random(); }
 static bool timeValid() { return time(nullptr) > 1700000000; }
 
 static String ipText() {
+#if defined(CS_SYSTEM_WIFI)
+    // The system owns the network and other apps may hold port 80: show the port.
+    static const uint16_t port = webPortLoad();
+    if (WiFi.status() != WL_CONNECTED) return "no network";
+    String ip = WiFi.localIP().toString();
+    if (port != WEB_PORT_DEFAULT) ip += ":" + String(port);
+    return ip;
+#else
     if (WiFi.status() == WL_CONNECTED) return WiFi.localIP().toString();
     return "AP " + WiFi.softAPIP().toString();
+#endif
 }
 
 // A store's name: a configured channel's, or Global's.
@@ -86,6 +96,11 @@ static const char *slotName(int slot) {
     return slot >= 0 && slot == globalSlot(s_settings) ? gch::kChannelName : nullptr;
 }
 
+#if defined(CS_SYSTEM_WIFI)
+// The OS joins networks; the app only reads the station state (no config AP).
+static void wifiBegin() { WiFi.mode(WIFI_STA); }
+static void wifiLoop(uint32_t) {}
+#else
 static String apSsid() { return String("camillia-cs-") + s_settings.shortName; }
 
 static void apStart() {
@@ -125,6 +140,7 @@ static void wifiLoop(uint32_t nowMs) {
         apStart();
     }
 }
+#endif
 
 static const char *presetName(uint8_t i) { return i < PRESET_COUNT ? kPresets[i].channelName : nullptr; }
 static int presetIndex(const char *name) {
@@ -276,6 +292,18 @@ static bool cancelRequests(const char *node) {
     cancelOne(n);
     return any;
 }
+
+// Don't lose messages heard since the last scheduled save: before a restart,
+// and on the CardputerZero before quitting to the launcher.
+static void saveAllNow() {
+    for (int i = 0; i < monitoredSlots(s_settings); i++)
+        if (s_stores[i].dirty()) persistSaveNow(s_stores[i], i);
+    nodePersistSaveNow(s_names, s_peerKeys);
+}
+
+#if defined(DEVICE_CARDPUTER_ZERO)
+void linuxAppFlushBeforeExit() { saveAllNow(); }
+#endif
 
 static void clearMessages(int slot) {
     for (int i = 0; i < monitoredSlots(s_settings); i++) {
@@ -890,6 +918,9 @@ void loop() {
     otaLoop(nowMs);
     // Give the web page a moment to show "installed" before the restart.
     if (otaRestartPending() && !s_restartAtMs) s_restartAtMs = nowMs + 3000;
+#if defined(DEVICE_CARDPUTER_ZERO)
+    if (displayRestartRequested() && !s_restartAtMs) s_restartAtMs = nowMs + 500;
+#endif
 
     MeshPacket pkt;
     while (radioPoll(pkt)) {
@@ -965,10 +996,7 @@ void loop() {
     displayUpdate(st);
 
     if (s_restartAtMs && (int32_t)(nowMs - s_restartAtMs) >= 0) {
-        // Don't lose messages heard since the last scheduled save.
-        for (int i = 0; i < monitoredSlots(s_settings); i++)
-            if (s_stores[i].dirty()) persistSaveNow(s_stores[i], i);
-        nodePersistSaveNow(s_names, s_peerKeys);
+        saveAllNow();
         ESP.restart();
     }
 }

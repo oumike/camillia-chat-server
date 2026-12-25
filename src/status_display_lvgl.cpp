@@ -21,6 +21,11 @@
 #include "logo_store.h"
 #include "mesh_channel_plan.h"
 #include "page_cycler.h"
+#if defined(DEVICE_CARDPUTER_ZERO)
+#include "boards/cardputer_zero/czero_input.h"
+#include "port_prompt.h"
+#include "web_port.h"
+#endif
 
 namespace {
 
@@ -600,7 +605,96 @@ void fillRequests(const DisplayStatus &st) {
     setVisible(s_reqEmpty, total == 0);
 }
 
+
+#if defined(DEVICE_CARDPUTER_ZERO)
+// ── CardputerZero keypad: pages, the web-port prompt, quit ──────────────────
+PortPrompt s_prompt;
+lv_obj_t  *s_promptBox = nullptr, *s_promptText = nullptr, *s_promptHint = nullptr;
+bool       s_quit = false, s_restart = false;
+
+void buildPrompt() {
+    const Fonts F = fonts();
+    s_promptBox = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(s_promptBox);
+    lv_obj_remove_flag(s_promptBox, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(s_promptBox, kW - 40, kH - 50);
+    lv_obj_center(s_promptBox);
+    lv_obj_set_style_bg_color(s_promptBox, c565(kPanelAlt), 0);
+    lv_obj_set_style_bg_opa(s_promptBox, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(s_promptBox, c565(kAccent), 0);
+    lv_obj_set_style_border_width(s_promptBox, 2, 0);
+    lv_obj_set_style_radius(s_promptBox, 6, 0);
+    lv_obj_t *title = mkText(s_promptBox, F.body, lv_color_hex(kTextMain), "Web config port");
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
+    s_promptText = mkText(s_promptBox, F.big, c565(kAccent), "");
+    lv_obj_align(s_promptText, LV_ALIGN_CENTER, 0, 0);
+    s_promptHint = mkText(s_promptBox, F.small, lv_color_hex(kTextDim), "");
+    lv_obj_align(s_promptHint, LV_ALIGN_BOTTOM_MID, 0, -8);
+    setVisible(s_promptBox, false);
+}
+
+void showPrompt() {
+    if (!s_promptBox) buildPrompt();
+    char buf[16];
+    snprintf(buf, sizeof buf, "%s_", s_prompt.text());
+    lv_label_set_text(s_promptText, buf);
+    lv_label_set_text(s_promptHint, s_prompt.invalid() ? "1-65535 only" : "Enter saves and restarts \xC2\xB7 Esc cancels");
+    lv_obj_set_style_text_color(s_promptHint, s_prompt.invalid() ? lv_color_hex(0xFF6060) : lv_color_hex(kTextDim), 0);
+    lv_obj_align(s_promptText, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_align(s_promptHint, LV_ALIGN_BOTTOM_MID, 0, -8);
+    setVisible(s_promptBox, s_prompt.isOpen());
+}
+
+char promptChar(const CzKeyEvent &k) {
+    switch (k.key) {
+    case CZ_DIGIT: return k.digit;
+    case CZ_BACKSPACE: return '\b';
+    case CZ_ENTER: return '\r';
+    case CZ_ESC: return 0x1b;
+    default: return 0;
+    }
+}
+
+// Keys taken here count as taps: they wake a dimmed screen before doing anything else.
+void handleKeys(uint32_t now) {
+    CzKeyEvent k;
+    while (!s_restart && czeroTakeKey(k)) {
+        if (s_prompt.isOpen()) {
+            s_cycler.wake(now);
+            uint16_t port = 0;
+            const char c = promptChar(k);
+            if (!c) continue;
+            const PortPrompt::Result r = s_prompt.key(c, port);
+            if (r == PortPrompt::SAVED) {
+                webPortSave(port);
+                Serial.printf("[cs] web port set to %u; restarting\n", (unsigned)port);
+                lv_label_set_text(s_promptHint, "Restarting\xE2\x80\xA6");
+                s_restart = true;
+            } else {
+                showPrompt();
+            }
+            continue;
+        }
+        switch (k.key) {
+        case CZ_NEXT: case CZ_ENTER: s_cycler.tap(now); break;
+        case CZ_PREV: s_cycler.back(now); break;
+        case CZ_P:
+            s_cycler.wake(now);
+            s_prompt.open(webPortLoad());
+            showPrompt();
+            break;
+        case CZ_ESC: s_quit = true; break;
+        default: break;
+        }
+    }
+}
+#endif
 }  // namespace
+
+#if defined(DEVICE_CARDPUTER_ZERO)
+bool displayQuitRequested() { return s_quit; }
+bool displayRestartRequested() { return s_restart; }
+#endif
 
 bool displayLogoBox(uint16_t &w, uint16_t &h) {
     logoBox(w, h);
@@ -669,6 +763,9 @@ void displayUpdate(const DisplayStatus &st) {
     // the handler) decides wake-vs-advance from the dim state tick() refreshes.
     s_cycler.tick(now, st.battState == BATT_EXTERNAL || st.battState == BATT_ABSENT);
     if (dhalWakePressed()) s_cycler.tap(now);   // a Wake button press counts as a tap
+#if defined(DEVICE_CARDPUTER_ZERO)
+    handleKeys(now);
+#endif
     const uint8_t level = s_cycler.backlight();
     if (level != s_blLevel) {
         dhalBacklight(level);

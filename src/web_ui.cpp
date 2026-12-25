@@ -275,7 +275,8 @@ async function fw(){try{const o=await (await fetch('/ota')).json();
 $('fwCur').textContent='v'+o.current;$('fwNotes').href='https://github.com/oumike/camillia-chat-server/releases/tag/v'+o.current;$('fwNotes').hidden=false;$('fwLatest').textContent=o.latest||'not checked';
 $('fwChecked').textContent=o.checkedAgoSec==null?'':'checked '+dur(o.checkedAgoSec)+' ago';
 const busy=['checking','downloading','verifying','installed'].includes(o.state);
-const msg=!o.supported?'Updates need the release partition layout: flash a release image over USB once.':
+if(o.packaged){$('fwCheck').hidden=$('fwInstall').hidden=true;document.querySelector('[name=otaAuto]').closest('label').hidden=true}
+const msg=o.packaged?'Updates come as .deb packages: install a newer one on the device.':!o.supported?'Updates need the release partition layout: flash a release image over USB once.':
 !o.wifi?'Join a WiFi network with internet access to check for updates.':
 o.state=='checking'?'Checking for updates\u2026':o.state=='downloading'?'Downloading '+kb(o.written)+(o.total?' of '+kb(o.total):'')+'\u2026':
 o.state=='verifying'?'Verifying signature\u2026':o.state=='installed'?'Installed. Restarting\u2026':

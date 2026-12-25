@@ -64,6 +64,39 @@ void test_zero_never_dims() {
     TEST_ASSERT_EQUAL(160, c.backlight());
 }
 
+void test_back_goes_to_previous_and_wraps() {
+    PageCycler c; c.begin(CFG, 0);
+    c.tick(5000, true); c.back(5000);
+    TEST_ASSERT_EQUAL(3, c.page());
+    c.back(6000);
+    TEST_ASSERT_EQUAL(2, c.page());
+    c.tick(35000, true); TEST_ASSERT_EQUAL(2, c.page());   // the page timer restarted at the key
+    c.tick(36000, true); TEST_ASSERT_EQUAL(3, c.page());
+}
+
+void test_back_while_dim_only_wakes() {
+    PageCycler c; c.begin(CFG, 0);
+    for (uint32_t t = 0; t <= 130000; t += 10000) c.tick(t, false);
+    TEST_ASSERT_EQUAL(0, c.backlight());
+    int before = c.page();
+    c.back(130000);
+    TEST_ASSERT_EQUAL(160, c.backlight());
+    TEST_ASSERT_EQUAL(before, c.page());
+}
+
+void test_wake_keeps_page_and_restarts_timers() {
+    PageCycler c; c.begin(CFG, 0);
+    for (uint32_t t = 0; t <= 130000; t += 10000) c.tick(t, false);
+    int before = c.page();
+    c.wake(130000);
+    TEST_ASSERT_EQUAL(160, c.backlight());
+    TEST_ASSERT_EQUAL(before, c.page());
+    c.wake(140000);   // awake: still no page change
+    TEST_ASSERT_EQUAL(before, c.page());
+    c.tick(169000, false); TEST_ASSERT_EQUAL(before, c.page());
+    c.tick(170000, false); TEST_ASSERT_EQUAL((before + 1) % 4, c.page());
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_rotates);
@@ -73,5 +106,8 @@ int main() {
     RUN_TEST(test_external_never_dims);
     RUN_TEST(test_power_loss_starts_timeout);
     RUN_TEST(test_zero_never_dims);
+    RUN_TEST(test_back_goes_to_previous_and_wraps);
+    RUN_TEST(test_back_while_dim_only_wakes);
+    RUN_TEST(test_wake_keeps_page_and_restarts_timers);
     return UNITY_END();
 }
