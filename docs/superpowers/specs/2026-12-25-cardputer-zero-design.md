@@ -23,8 +23,8 @@ status page showing which nodes are catching up right now.
    stops the server.
 3. **Configurable web port on the Zero**: the web config listens on a port
    other than 80 by default (18766, next to camillia-mt's 18765), set on the
-   Zero itself (a port prompt on its screen), in the YAML config and with
-   `cfg set`. The web config is not changed. The ESP32 builds keep port 80.
+   Zero itself (a port prompt on its screen). The web config, YAML and `cfg`
+   are not changed. The ESP32 builds keep port 80.
 4. **Package**: `dist/camillia-chat-server-cardputer-zero-<ver>_arm64.deb`
    installing into `/usr/share/APPLaunch`, built in an arm64 Docker container
    by `linux/build.sh --deb`; CI builds it on every PR.
@@ -46,8 +46,7 @@ status page showing which nodes are catching up right now.
 - Forking the shared code: the Zero builds the same `src/` and
   `lib/camillia_mesh/` with board specifics behind `CS_BOARD_HEADER` and a
   Linux guard, as every other board.
-- Breaking saved settings: the new web-port field is appended and older blobs
-  load with the default.
+- Breaking saved settings: the `Settings` blob layout does not change.
 
 ## Constraints
 
@@ -106,11 +105,10 @@ status page showing which nodes are catching up right now.
 - Builds without OTA (`ota_update` reports the version only), without the
   ADS1115/ADC battery code (battery shown as absent unless the Zero exposes a
   `power_supply` gauge, left to the builder) and without Wi-Fi/AP management.
-- `Settings.webPort` (uint16, appended; settings layout version bump; 0 or
-  missing = the board default: 80 on ESP32, 18766 on the Zero). The web UI
-  starts its server on it. YAML/`cfg` key only on the Zero; the web config does
-  not show it. A change made on the screen restarts the web server on the new
-  port; one made by YAML or `cfg` takes effect on the next start.
+- The port is its own NVS key (`cs`/`webPort`), not a `Settings` field: a
+  field would mean a blob layout migration on every ESP32 board for a value
+  only the Zero uses (decided while planning). Missing or 0 = 18766. The web UI
+  starts its server on it; a change on the screen restarts the app.
 
 ### Packaging and CI
 
@@ -123,8 +121,7 @@ status page showing which nodes are catching up right now.
 ## Testing
 
 - Native tests: `requestLine()`, `PageCycler` with four pages, settings
-  round-trip with `webPort` and loading a pre-`webPort` blob, port validation
-  (1-65535).
+  port parsing (1-65535).
 - Builds: every LVGL env still builds; `linux/build.sh --deb` succeeds.
 - On basil (the user's CardputerZero): install the .deb, open it from the
   launcher, confirm the status pages, the web config on the configured port,
