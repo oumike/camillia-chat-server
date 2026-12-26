@@ -23,6 +23,7 @@
 #include "page_cycler.h"
 #if defined(DEVICE_CARDPUTER_ZERO)
 #include "boards/cardputer_zero/czero_input.h"
+#include "esc_hold.h"
 #include "port_prompt.h"
 #include "web_port.h"
 #endif
@@ -611,6 +612,9 @@ void fillRequests(const DisplayStatus &st) {
 PortPrompt s_prompt;
 lv_obj_t  *s_promptBox = nullptr, *s_promptText = nullptr, *s_promptHint = nullptr;
 bool       s_quit = false, s_restart = false;
+EscHold    s_esc;
+lv_obj_t  *s_quitBox = nullptr, *s_quitText = nullptr;
+int        s_quitShownSec = -1;
 
 void buildPrompt() {
     const Fonts F = fonts();
@@ -650,29 +654,66 @@ char promptChar(const CzKeyEvent &k) {
     case CZ_DIGIT: return k.digit;
     case CZ_BACKSPACE: return '\b';
     case CZ_ENTER: return '\r';
-    case CZ_ESC: return 0x1b;
     default: return 0;
     }
 }
 
+void promptKey(char c, uint32_t now) {
+    s_cycler.wake(now);
+    uint16_t port = 0;
+    const PortPrompt::Result r = s_prompt.key(c, port);
+    if (r == PortPrompt::SAVED) {
+        webPortSave(port);
+        Serial.printf("[cs] web port set to %u; restarting\n", (unsigned)port);
+        lv_label_set_text(s_promptHint, "Restarting\xE2\x80\xA6");
+        s_restart = true;
+    } else {
+        showPrompt();
+    }
+}
+
+// The hold-Esc countdown: a small panel on the top layer, "Quit" over 3, 2, 1.
+void showQuitCountdown(uint32_t now) {
+    if (!s_esc.countdownVisible(now)) {
+        if (s_quitBox) lv_obj_delete(s_quitBox);
+        s_quitBox = s_quitText = nullptr;
+        s_quitShownSec = -1;
+        return;
+    }
+    if (!s_quitBox) {
+        const Fonts F = fonts();
+        s_quitBox = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(s_quitBox);
+        lv_obj_remove_flag(s_quitBox, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_size(s_quitBox, 96, 72);
+        lv_obj_center(s_quitBox);
+        lv_obj_set_style_bg_color(s_quitBox, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_bg_opa(s_quitBox, LV_OPA_80, 0);
+        lv_obj_set_style_border_color(s_quitBox, c565(kAccent), 0);
+        lv_obj_set_style_border_width(s_quitBox, 2, 0);
+        lv_obj_set_style_radius(s_quitBox, 8, 0);
+        s_quitText = mkText(s_quitBox, F.body, lv_color_hex(kTextMain), "");
+        lv_obj_set_style_text_align(s_quitText, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    const int sec = s_esc.secondsLeft(now);
+    if (sec != s_quitShownSec) {
+        s_quitShownSec = sec;
+        lv_label_set_text_fmt(s_quitText, "Quit\n%d", sec);
+        lv_obj_center(s_quitText);
+    }
+}
+
 // Keys taken here count as taps: they wake a dimmed screen before doing anything else.
+// Esc goes through s_esc: a tap cancels the port prompt, a 3 s hold quits.
 void handleKeys(uint32_t now) {
     CzKeyEvent k;
     while (!s_restart && czeroTakeKey(k)) {
+        if (k.key == CZ_ESC) {
+            s_esc.press(now);
+            continue;
+        }
         if (s_prompt.isOpen()) {
-            s_cycler.wake(now);
-            uint16_t port = 0;
-            const char c = promptChar(k);
-            if (!c) continue;
-            const PortPrompt::Result r = s_prompt.key(c, port);
-            if (r == PortPrompt::SAVED) {
-                webPortSave(port);
-                Serial.printf("[cs] web port set to %u; restarting\n", (unsigned)port);
-                lv_label_set_text(s_promptHint, "Restarting\xE2\x80\xA6");
-                s_restart = true;
-            } else {
-                showPrompt();
-            }
+            if (const char c = promptChar(k)) promptKey(c, now);
             continue;
         }
         switch (k.key) {
@@ -683,10 +724,21 @@ void handleKeys(uint32_t now) {
             s_prompt.open(webPortLoad());
             showPrompt();
             break;
-        case CZ_ESC: s_quit = true; break;
         default: break;
         }
     }
+    switch (s_esc.update(now, czeroEscDown())) {
+    case EscHold::TAP:
+        if (s_prompt.isOpen()) promptKey(0x1b, now);
+        else s_cycler.wake(now);
+        break;
+    case EscHold::QUIT:
+        Serial.println("[cs] Esc held 3 s: quitting");
+        s_quit = true;
+        break;
+    default: break;
+    }
+    showQuitCountdown(now);
 }
 #endif
 }  // namespace

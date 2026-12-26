@@ -14,3 +14,6 @@ struct CzKeyEvent {
 // Next key press, if one is waiting. Opens the keypad on first use and looks
 // for it again every few seconds while it is missing.
 bool czeroTakeKey(CzKeyEvent &k);
+
+// Whether Esc is held down now, as of the events czeroTakeKey has read.
+bool czeroEscDown();

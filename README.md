@@ -45,7 +45,8 @@ come over the air.
 ### CardputerZero
 
 On the CardputerZero the chat server is a Linux app, started from the
-launcher, not a firmware image. Install the release `.deb` on the device:
+launcher, not a firmware image. Install it from the CardputerZero App Store,
+or install the release `.deb` on the device:
 
 ```
 sudo apt-get install -y ./camillia-chat-server-cardputer-zero-<tag>_arm64.deb
@@ -57,14 +58,23 @@ sources are the same `src/`, compiled against camillia-mt's Linux shims
 (`linux/VENDORED.md`); the board lives in `src/boards/cardputer_zero/`.
 
 The keypad drives the status pages: Space, Enter or Right for the next page,
-Left for the previous one, Esc to quit to the launcher. The device's own WiFi
-settings apply (there is no config access point), and other apps may hold port
-80, so the web config listens on port 18766 by default: the footer shows
-`<ip>:<port>`. Press P to change the port; Enter saves it and restarts the app.
+Left for the previous one. Hold Esc for three seconds to quit to the launcher,
+as in Camillia-MT (a countdown shows; a tap only cancels the port prompt). The
+device's own WiFi settings apply (there is no config access point), and other
+apps may hold port 80, so the web config listens on port 18766 by default: the
+footer shows `<ip>:<port>`. Press P to change the port; Enter saves it and restarts the app.
 State (settings, stored messages, node keys) lives in
 `~/.config/camillia-chat-server`, or `$CS_HOME`; the last run's log is
-`app.log` there. There is no battery reading and no OTA: updates come as new
-`.deb` packages. Untested on hardware.
+`app.log` there. The battery reading is the system fuel gauge's. There is no
+OTA: updates come as new `.deb` packages.
+
+Each stable release publishes the `.deb` to the CardputerZero App Store:
+`release.yml`'s `app-store` job runs M5Stack's `czdev publish` with the listing
+in `linux/packaging/app-builder.json` (icon and 320x170 screenshot under
+`linux/packaging/store/`), signing in with the `store` environment's
+`CZDEV_CREDENTIALS` secret (the maintainer's `~/.czdev/credentials`). The store
+holds a new app's first version until a maintainer has seen a video of it
+running on a real CardputerZero; later versions merge on their own.
 
 ## DM commands
 
