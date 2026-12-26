@@ -31,12 +31,19 @@ void settingsDefaults(Settings &s, uint32_t nodeId) {
     s.msgsPerChannel = CS_MSGS_PER_CHANNEL_DEFAULT;
     s.senderFilter = SENDER_FILTER_OFF;
     s.globalMonitor = true;
+    s.mqttBridge = false;
 }
 
 bool settingsFromBlob(const uint8_t *blob, size_t len, uint8_t ver, Settings &out) {
-    if (ver == 10) {
+    if (ver == 11) {
         if (len != sizeof(Settings)) return false;
         memcpy(&out, blob, sizeof(Settings));
+        return true;
+    }
+    if (ver == 10) {
+        if (len != SETTINGS_V10_BLOB_LEN) return false;
+        settingsDefaults(out, 0);
+        memcpy(&out, blob, SETTINGS_V10_END);
         return true;
     }
     if (ver == 9) {
@@ -123,6 +130,7 @@ bool settingsValidate(const Settings &s, char *err, size_t cap) {
         return fail(err, cap, "Packet gap must be 500-60000 ms");
     if (s.maxHops > 7) return fail(err, cap, "Max hops must be 0-7");
     if (s.mqttEnabled && !s.mqttHost[0]) return fail(err, cap, "MQTT broker is required when MQTT is on");
+    if (s.mqttBridge && !s.mqttEnabled) return fail(err, cap, "MQTT bridge needs MQTT enabled");
     if (s.displayBrightness < 10) return fail(err, cap, "Screen brightness must be 10-255");
     if (s.displayDimAfterSec > 3600) return fail(err, cap, "Dim after must be 0-3600 s");
     if (s.displayDimLevel >= s.displayBrightness) return fail(err, cap, "Dim level must be below brightness");

@@ -8,3 +8,11 @@
 void batteryBegin();
 void batteryLoop(uint32_t nowMs);
 float batteryVolts();   // smoothed; 0 until the first sample
+
+#if defined(DEVICE_CARDPUTER_ZERO)
+// The kernel fuel gauge's own reading (src/boards/cardputer_zero/battery_sysfs.cpp),
+// used in place of batteryPercentFromVolts / batteryStateFromVolts.
+#include "battery_level.h"
+uint8_t      batteryGaugePercent();
+BatteryState batteryGaugeState();
+#endif

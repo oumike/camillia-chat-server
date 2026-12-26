@@ -40,6 +40,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: release
+    outputs:
+      tag: ${{ steps.cut.outputs.tag }}
 
     steps:
       - name: Checkout
@@ -131,3 +133,26 @@ jobs:
       - name: Remove OTA signing key
         if: always()
         run: rm -f ota_signing_key.pem
+
+  cardputer-zero:
+    # The CardputerZero runs the chat server as a Linux app, not an ESP32
+    # image: build its .deb natively on arm64 from the release tag and attach
+    # it to the release the job above published. Nothing here is signed.
+    name: CardputerZero .deb
+    needs: release
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+
+      - name: Build the .deb
+        run: linux/build.sh --deb
+
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release upload "$TAG" dist/camillia-chat-server-cardputer-zero-*_arm64.deb --clobber

@@ -8,6 +8,7 @@
 #include "battery.h"
 #include "battery_level.h"
 #include "board_init.h"
+#include "bridge_rules.h"
 #include "cfg_cli.h"
 #include "channel_store.h"
 #include "community_preset_lines.h"
@@ -33,6 +34,7 @@
 #include "settings.h"
 #include "settings_yaml.h"
 #include "status_display.h"
+#include "web_port.h"
 #include "web_ui.h"
 
 // mesh_proto externs normally owned by camillia-mt's UI layer. The key pair is
@@ -48,6 +50,7 @@ static ChannelStore s_stores[CS_MAX_STORES];
 static StoredMsg   *s_listBuf = nullptr;   // PSRAM scratch for the Messages tab
 static CsServer      s_server;
 static AirtimeBudget s_airtime;
+static uint32_t s_bridgeUp = 0, s_bridgeDown = 0, s_bridgeDup = 0, s_bridgeAirtime = 0;  // MQTT bridge
 static uint8_t       s_dutyLimitPct = 100;    // 10 in EU regions
 static NodeNames     s_names;
 static PeerKeys      s_peerKeys;
@@ -71,11 +74,37 @@ static uint32_t nodeIdFromMac() {
 
 static uint32_t randomU32() { return esp_random(); }
 
+// Battery percent and state: the fuel gauge's where the system has one, else
+// from the cell voltage.
+static uint8_t battPct() {
+#if defined(DEVICE_CARDPUTER_ZERO)
+    return batteryGaugePercent();
+#else
+    return batteryPercentFromVolts(batteryVolts());
+#endif
+}
+static BatteryState battState() {
+#if defined(DEVICE_CARDPUTER_ZERO)
+    return batteryGaugeState();
+#else
+    return batteryStateFromVolts(batteryVolts());
+#endif
+}
+
 static bool timeValid() { return time(nullptr) > 1700000000; }
 
 static String ipText() {
+#if defined(CS_SYSTEM_WIFI)
+    // The system owns the network and other apps may hold port 80: show the port.
+    static const uint16_t port = webPortLoad();
+    if (WiFi.status() != WL_CONNECTED) return "no network";
+    String ip = WiFi.localIP().toString();
+    if (port != WEB_PORT_DEFAULT) ip += ":" + String(port);
+    return ip;
+#else
     if (WiFi.status() == WL_CONNECTED) return WiFi.localIP().toString();
     return "AP " + WiFi.softAPIP().toString();
+#endif
 }
 
 // A store's name: a configured channel's, or Global's.
@@ -84,6 +113,11 @@ static const char *slotName(int slot) {
     return slot >= 0 && slot == globalSlot(s_settings) ? gch::kChannelName : nullptr;
 }
 
+#if defined(CS_SYSTEM_WIFI)
+// The OS joins networks; the app only reads the station state (no config AP).
+static void wifiBegin() { WiFi.mode(WIFI_STA); }
+static void wifiLoop(uint32_t) {}
+#else
 static String apSsid() { return String("camillia-cs-") + s_settings.shortName; }
 
 static void apStart() {
@@ -123,6 +157,7 @@ static void wifiLoop(uint32_t nowMs) {
         apStart();
     }
 }
+#endif
 
 static const char *presetName(uint8_t i) { return i < PRESET_COUNT ? kPresets[i].channelName : nullptr; }
 static int presetIndex(const char *name) {
@@ -147,9 +182,12 @@ static String statusJson() {
     globalCounters(globalRx, globalDec);
     String j = "{\"node\":\"" + String(s_settings.longName) + "\",\"nodeId\":\"!" +
                String(s_nodeId, HEX) + "\",\"ip\":\"" + ipText() + "\",\"uptimeSec\":" +
-               String(millis() / 1000) + ",\"clockSet\":" + (timeValid() ? "true" : "false") + ",\"batteryV\":" + String(batteryVolts(), 2) + ",\"batteryPct\":" + String(batteryPercentFromVolts(batteryVolts())) + ",\"battery\":\"" + kBattNames[batteryStateFromVolts(batteryVolts())] + "\"" + ",\"mqtt\":\"" + mqttState() + "\",\"mqttEnvelopes\":" + String(mqttRx) +
+               String(millis() / 1000) + ",\"clockSet\":" + (timeValid() ? "true" : "false") + ",\"batteryV\":" + String(batteryVolts(), 2) + ",\"batteryPct\":" + String(battPct()) + ",\"battery\":\"" + kBattNames[battState()] + "\"" + ",\"mqtt\":\"" + mqttState() + "\",\"mqttEnvelopes\":" + String(mqttRx) +
                ",\"mqttDecrypted\":" + String(mqttDec) + ",\"mqttDropped\":" + mqttDiagJson() + ",\"global\":{\"state\":\"" + globalState() +
                "\",\"received\":" + String(globalRx) + ",\"decrypted\":" + String(globalDec) +
+               "},\"bridge\":{\"on\":" + ((s_settings.mqttEnabled && s_settings.mqttBridge) ? "true" : "false") +
+               ",\"up\":" + String(s_bridgeUp) + ",\"down\":" + String(s_bridgeDown) + ",\"dup\":" +
+               String(s_bridgeDup) + ",\"airtime\":" + String(s_bridgeAirtime) +
                "},\"lastSent\":" + lastSentJson() +
                ",\"channels\":[";
     for (int i = 0; i < monitoredSlots(s_settings); i++) {
@@ -168,10 +206,14 @@ static void listMessages(int slot, const std::function<void(const char *)> &emit
     const ChannelStore &st = s_stores[slot];
     int n = st.copyAfter(st.tailSeq() - 1, s_listBuf, cap);
     uint32_t nowUnix = (uint32_t)time(nullptr), up = millis() / 1000;
-    char json[600];
+    char json[768];   // room for a fully escaped node name on top of the text
+    char name[32];
     for (int i = n - 1; i >= 0; i--) {
         uint32_t age = messageAgeSec(s_listBuf[i], nowUnix, timeValid(), up);
-        if (messageJson(s_listBuf[i], age, json, sizeof json)) emit(json);
+        const uint32_t from = s_listBuf[i].from;
+        name[0] = 0;
+        if (s_names.nameParts(from)) s_names.displayName(from, name, sizeof name);
+        if (messageJson(s_listBuf[i], age, json, sizeof json, name)) emit(json);
     }
 }
 
@@ -267,6 +309,18 @@ static bool cancelRequests(const char *node) {
     cancelOne(n);
     return any;
 }
+
+// Don't lose messages heard since the last scheduled save: before a restart,
+// and on the CardputerZero before quitting to the launcher.
+static void saveAllNow() {
+    for (int i = 0; i < monitoredSlots(s_settings); i++)
+        if (s_stores[i].dirty()) persistSaveNow(s_stores[i], i);
+    nodePersistSaveNow(s_names, s_peerKeys);
+}
+
+#if defined(DEVICE_CARDPUTER_ZERO)
+void linuxAppFlushBeforeExit() { saveAllNow(); }
+#endif
 
 static void clearMessages(int slot) {
     for (int i = 0; i < monitoredSlots(s_settings); i++) {
@@ -598,7 +652,7 @@ static String statusText() {
     snprintf(buf, sizeof buf, "up %lud%luh%lum", (unsigned long)(up / 86400), (unsigned long)(up / 3600 % 24),
              (unsigned long)(up / 60 % 60));
     String t = String(s_settings.longName) + ": " + buf;
-    if (batteryStateFromVolts(batteryVolts()) == BATT_PRESENT) t += ", batt " + String(batteryPercentFromVolts(batteryVolts())) + "%";
+    if (battState() == BATT_PRESENT) t += ", batt " + String(battPct()) + "%";
     t += String(", mqtt ") + mqttState() + ", air " +
          String(100.0f * s_airtime.usedMs(millis()) / AirtimeBudget::WINDOW_MS, 1) + "%";
     for (int i = 0; i < s_settings.chanCount; i++)
@@ -702,6 +756,75 @@ static void answerNodeInfoRequest(const MeshPacket &pkt) {
 // next DM it sends gets through.
 static void onPkiNoKey(uint32_t from) { sendNodeInfoTo(from, 0, true, "need its key"); }
 
+// ── MQTT bridge (docs/superpowers/specs/2026-12-24-mqtt-bridge-design.md) ──
+static RecentSet s_bridgeSeen;       // (from, id) heard on LoRa, uplinked or downlinked
+static RecentSet s_loraNodes;        // senders heard over LoRa
+static constexpr uint8_t kBridgeAirtimePct = 10;
+
+static BridgeHdr bridgeHdr(const MeshHdr &h) {
+    BridgeHdr b;
+    b.to = h.to;
+    b.from = h.from;
+    b.id = h.id;
+    b.flags = h.flags;
+    b.channel = h.channel;
+    return b;
+}
+
+// Every frame heard over LoRa: publish the ones the bridge carries, and
+// remember all of them so the broker's copies are not sent back on air.
+static void bridgeHeard(const MeshPacket &pkt) {
+    if (senderIsLocal(pkt.hdr.flags)) s_loraNodes.add(pkt.hdr.from);
+    const uint64_t key = packetKey(pkt.hdr.from, pkt.hdr.id);
+    if (s_bridgeSeen.contains(key) || !pkt.rawLen) {
+        s_bridgeSeen.add(key);
+        return;
+    }
+    s_bridgeSeen.add(key);
+    const int slot = pkt.decrypted ? slotForPacket(pkt) : -2;
+    bool ok = true;
+    if (slot >= 0) {
+        uint8_t plain[256];
+        if (decryptPacket(pkt.hdr, pkt.rawCipher, plain, pkt.rawLen) >= 0) ok = dataOkToMqtt(plain, pkt.rawLen);
+    }
+    const Uplink kind = uplinkKind(bridgeHdr(pkt.hdr), slot, pkt.rawLen, s_nodeId, ok);
+    if (kind == Uplink::None) return;
+    const char *chan = kind == Uplink::Pki ? "PKI" : s_settings.ch[slot].name;
+    if (mqttPublishEnvelope(pkt.hdr, pkt.rawCipher, pkt.rawLen, pkt.snr, (int32_t)pkt.rssi, chan)) {
+        s_bridgeUp++;
+        Serial.printf("[cs] bridge up %s from !%08x id %08x\n", chan, (unsigned)pkt.hdr.from, (unsigned)pkt.hdr.id);
+    }
+}
+
+static void bridgeDownlink(const MeshHdr &hdrIn, const uint8_t *cipher, size_t len, const char *chanName,
+                           uint32_t topicGw) {
+    const bool isPki = chanName && !strcmp(chanName, "PKI");
+    const uint64_t key = packetKey(hdrIn.from, hdrIn.id);
+    const Downlink v = downlinkVerdict(bridgeHdr(hdrIn), isPki, topicGw, s_nodeId, slotForHash(hdrIn.channel) >= 0,
+                                       s_loraNodes.contains(hdrIn.to), s_bridgeSeen.contains(key));
+    if (v == Downlink::Duplicate) s_bridgeDup++;
+    if (v != Downlink::Send) return;
+    const uint32_t now = millis();
+    const uint8_t limit = s_dutyLimitPct < kBridgeAirtimePct ? s_dutyLimitPct : kBridgeAirtimePct;
+    if (!s_airtime.canSend(now, airMsFor(len), limit)) {
+        s_bridgeAirtime++;
+        return;
+    }
+    MeshHdr hdr = hdrIn;
+    hdr.flags = downlinkFlags(hdr.flags);
+    // The next-hop and relay bytes belong to the mesh the packet came from;
+    // here it floods from this server.
+    hdr.next_hop = 0;
+    hdr.relay_node = (uint8_t)(s_nodeId & 0xFF);
+    s_bridgeSeen.add(key);
+    if (radioSendRaw(hdr, cipher, len)) {
+        s_airtime.record(now, airMsFor(len));
+        s_bridgeDown++;
+        Serial.printf("[cs] bridge down %s from !%08x id %08x\n", chanName ? chanName : "?", (unsigned)hdr.from,
+                      (unsigned)hdr.id);
+    }
+}
+
 static void ingest(const MeshPacket &pkt, MsgSource source) {
     if (pkt.portnum == NODEINFO_APP && pkt.hdr.from != s_nodeId) {
         UserInfo u;
@@ -795,6 +918,10 @@ void setup() {
     radioSetPeerKeys([](uint32_t id) { return s_peerKeys.find(id); }, onPkiNoKey);
     radioBegin(s_settings, s_nodeId);
     mqttBegin(s_settings, s_nodeId, [](const MeshPacket &p) { ingest(p, SRC_MQTT); });
+    if (s_settings.mqttEnabled && s_settings.mqttBridge) {
+        radioSetHeard(bridgeHeard);
+        mqttSetDownlink(bridgeDownlink);
+    }
     globalBegin(s_settings, s_nodeId, ingestGlobal);
     serverBegin();
     identityBegin(s_settings, s_nodeId);
@@ -808,6 +935,9 @@ void loop() {
     otaLoop(nowMs);
     // Give the web page a moment to show "installed" before the restart.
     if (otaRestartPending() && !s_restartAtMs) s_restartAtMs = nowMs + 3000;
+#if defined(DEVICE_CARDPUTER_ZERO)
+    if (displayRestartRequested() && !s_restartAtMs) s_restartAtMs = nowMs + 500;
+#endif
 
     MeshPacket pkt;
     while (radioPoll(pkt)) {
@@ -835,8 +965,8 @@ void loop() {
     snprintf(st.ip, sizeof st.ip, "%s", ipText().c_str());
     st.mqtt = mqttState();
     for (int i = 0; i < monitoredSlots(s_settings); i++) st.storedMessages += s_stores[i].count();
-    st.battState = batteryStateFromVolts(batteryVolts());
-    st.battPct = batteryPercentFromVolts(batteryVolts());
+    st.battState = battState();
+    st.battPct = battPct();
     st.settings = &s_settings;
     st.nodeId = s_nodeId;
     st.uptimeSec = nowMs / 1000;
@@ -872,15 +1002,18 @@ void loop() {
         return newestAcross(s_stores, monitoredSlots(s_settings), out, slots, max);
     };
     st.newestActivity = [](ActivityEntry *out, int max) { return s_activity.copyNewest(out, max); };
+    st.activeRequests = [](RoundEntry *out, int max) {
+        int n = 0;
+        for (; n < max && n < s_requests.activeCount(); n++) out[n] = s_requests.active(n);
+        return n;
+    };
+    st.requestCount = s_requests.activeCount();
     st.chanName = [](int slot) -> const char * { return slotName(slot); };
     st.names = &s_names;
     displayUpdate(st);
 
     if (s_restartAtMs && (int32_t)(nowMs - s_restartAtMs) >= 0) {
-        // Don't lose messages heard since the last scheduled save.
-        for (int i = 0; i < monitoredSlots(s_settings); i++)
-            if (s_stores[i].dirty()) persistSaveNow(s_stores[i], i);
-        nodePersistSaveNow(s_names, s_peerKeys);
+        saveAllNow();
         ESP.restart();
     }
 }

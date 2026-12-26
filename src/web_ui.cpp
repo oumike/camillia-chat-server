@@ -5,10 +5,11 @@
 #include "settings_yaml.h"
 #include "radio_link.h"
 #include "ota_update.h"
+#include "web_port.h"
 #include "persistence.h"
 #include "node_export.h"
 
-static WebServer               s_server(80);
+static WebServer               s_server(WEB_PORT_DEFAULT);   // begin() takes webPortLoad()
 static Settings               *s_cfg = nullptr;
 static std::function<void()>   s_onSaved;
 static std::function<String()> s_status;
@@ -195,6 +196,7 @@ function overview(s){const last=s.lastSent==null?'never':typeof s.lastSent=='num
 $('ov').replaceChildren(stat('Uptime',dur(s.uptimeSec),s.clockSet?'clock set':'clock not set'),
 stat('Network',s.ip,s.ip.startsWith('AP ')?'config access point':'home WiFi'),
 stat('MQTT',s.mqtt,s.mqttEnvelopes+' received \u00b7 '+s.mqttDecrypted+' decrypted'),
+stat('Bridge',s.bridge.on?'on':'off',s.bridge.on?s.bridge.up+' up \u00b7 '+s.bridge.down+' down \u00b7 '+s.bridge.dup+' dup \u00b7 '+s.bridge.airtime+' airtime drops':'not bridging'),
 stat('Global',s.global.state,s.global.state=='off'?'not monitored':s.global.received+' received \u00b7 '+s.global.decrypted+' decrypted'),
 stat('Battery',s.battery=='absent'?'none':s.battery=='external'?'USB':s.batteryPct+'%',s.battery=='present'?s.batteryV.toFixed(2)+' V':'',s.battery=='present'?s.batteryPct:undefined),
 stat('Last reply sent',last))}
@@ -232,7 +234,7 @@ try{const ms=await (await fetch('/messages?ch='+$('ch').value)).json();
 $('count').textContent=ms.length+' stored message'+(ms.length==1?'':'s')+', newest first';
 if(!ms.length){l.replaceChildren(el('div','empty','No messages on this channel yet'));return}
 l.replaceChildren(...ms.map(m=>{const d=el('div','msg'),meta=el('div','meta');
-meta.append(el('b','',m.from),el('span','',when(m)),el('span','tag '+(m.source=='mqtt'?'warn':'ok'),m.source.toUpperCase()),el('span','','#'+m.seq));
+meta.append(el('b','',m.name||m.from));if(m.name)meta.append(el('span','',m.from));meta.append(el('span','',when(m)),el('span','tag '+(m.source=='mqtt'?'warn':'ok'),m.source.toUpperCase()),el('span','','#'+m.seq));
 d.append(meta,el('div','txt',m.text));return d}))}catch(e){$('count').textContent='Could not load messages'}}
 async function clr(ch,what){if(!confirm('Delete all stored messages on '+what+'? Nodes will no longer be able to catch up on them.'))return;
 await fetch('/clear',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'ch='+ch});load();stats();status()}
@@ -273,7 +275,8 @@ async function fw(){try{const o=await (await fetch('/ota')).json();
 $('fwCur').textContent='v'+o.current;$('fwNotes').href='https://github.com/oumike/camillia-chat-server/releases/tag/v'+o.current;$('fwNotes').hidden=false;$('fwLatest').textContent=o.latest||'not checked';
 $('fwChecked').textContent=o.checkedAgoSec==null?'':'checked '+dur(o.checkedAgoSec)+' ago';
 const busy=['checking','downloading','verifying','installed'].includes(o.state);
-const msg=!o.supported?'Updates need the release partition layout: flash a release image over USB once.':
+if(o.packaged){$('fwCheck').hidden=$('fwInstall').hidden=true;document.querySelector('[name=otaAuto]').closest('label').hidden=true}
+const msg=o.packaged?'Updates come as .deb packages: install a newer one on the device.':!o.supported?'Updates need the release partition layout: flash a release image over USB once.':
 !o.wifi?'Join a WiFi network with internet access to check for updates.':
 o.state=='checking'?'Checking for updates\u2026':o.state=='downloading'?'Downloading '+kb(o.written)+(o.total?' of '+kb(o.total):'')+'\u2026':
 o.state=='verifying'?'Verifying signature\u2026':o.state=='installed'?'Installed. Restarting\u2026':
@@ -466,7 +469,8 @@ static String renderPage(const Settings &c, const char *error, const char *tab) 
     h += F("</div></div>");
 
     h += F("<div class=\"card\"><h2><span class=\"ico\">&#8645;</span>MQTT</h2>"
-           "<p class=\"sub\">Receive only: messages heard by the MQTT broker are stored as if heard on air.</p>");
+           "<p class=\"sub\">Messages heard by the MQTT broker are stored as if heard on air. With the bridge on, "
+           "this mesh is also relayed to and from the broker.</p>");
     h += toggle("Enabled", "mqttOn", c.mqttEnabled, "Needs a home WiFi network with internet access");
     h += F("<div class=\"grid\">");
     h += textInput("Broker", "mqttHost", c.mqttHost, 63);
@@ -475,6 +479,9 @@ static String renderPage(const Settings &c, const char *error, const char *tab) 
     h += textInput("Password", "mqttPass", c.mqttPass, 63, "password");
     h += textInput("Topic root", "mqttRoot", c.mqttRoot, 47);
     h += F("</div>");
+    h += toggle("MQTT bridge", "mqttBridge", c.mqttBridge,
+                "Relay this mesh to and from the broker (needs MQTT on): packets heard on monitored channels "
+                "are published still encrypted, and the broker's are sent on air, up to 10% airtime");
     h += toggle("Monitor Global", "globalOn", c.globalMonitor,
                 "Store camillia-mt's internet Global chat. Listen only: the server never sends to Global, "
                 "and Global messages are not served to nodes over LoRa. Needs internet; independent of the "
@@ -606,6 +613,7 @@ static void handleSave() {
     n.senderFilter = (uint8_t)constrain(s_server.arg("senderFilter").toInt(), 0, 255);
     n.mqttEnabled = s_server.hasArg("mqttOn");
     n.globalMonitor = s_server.hasArg("globalOn");
+    n.mqttBridge = s_server.hasArg("mqttBridge");
     copyArg("mqttHost", n.mqttHost, sizeof n.mqttHost);
     n.mqttPort = (uint16_t)s_server.arg("mqttPort").toInt();
     copyArg("mqttUser", n.mqttUser, sizeof n.mqttUser);
@@ -822,7 +830,7 @@ void webBegin(Settings *settings, std::function<void()> onSaved, std::function<S
     s_server.on("/status", HTTP_GET, [] {
         s_server.send(200, "application/json", s_status ? s_status() : String("{}"));
     });
-    s_server.begin();
+    s_server.begin(webPortLoad());
 }
 
 void webSetAnnounce(std::function<bool()> announce) { s_announce = announce; }

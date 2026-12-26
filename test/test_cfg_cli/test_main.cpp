@@ -155,6 +155,20 @@ static void test_mqtt() {
     TEST_ASSERT_EQUAL_STRING("msh/US/IL/Chi", c.staged().mqttRoot);
 }
 
+static void test_set_mqtt_bridge() {
+    CfgCli c(hooks());
+    run(c, "set mqtt host=h root=r bridge=1");
+    TEST_ASSERT_EQUAL_STRING("[cfg] ok mqtt=h:1883 staged", s_out);
+    TEST_ASSERT_TRUE(c.staged().mqttBridge);
+    // Omitted, the bridge keeps its staged value (unlike the broker fields).
+    run(c, "set mqtt host=h2 root=r");
+    TEST_ASSERT_TRUE(c.staged().mqttBridge);
+    run(c, "set mqtt host=h root=r bridge=0");
+    TEST_ASSERT_FALSE(c.staged().mqttBridge);
+    run(c, "set mqtt host=h root=r bridge=2");
+    TEST_ASSERT_EQUAL_STRING("[cfg] err mqtt: bad bridge \"2\"", s_out);
+}
+
 static void test_mqtt_errors() {
     CfgCli c(hooks());
     run(c, "set mqtt host=mqtt.example.org");
@@ -283,6 +297,7 @@ int main(int, char **) {
     RUN_TEST(test_channels_need_one);
     RUN_TEST(test_mqtt);
     RUN_TEST(test_mqtt_errors);
+    RUN_TEST(test_set_mqtt_bridge);
     RUN_TEST(test_oktomqtt_accepted);
     RUN_TEST(test_role_refused);
     RUN_TEST(test_commit_nothing);

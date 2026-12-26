@@ -212,6 +212,23 @@ void test_global_monitor_yaml() {
     TEST_ASSERT_TRUE(b.globalMonitor);
 }
 
+void test_yaml_bridge_round_trip() {
+    Settings a, b;
+    settingsDefaults(a, 1);
+    a.mqttEnabled = true;
+    strcpy(a.mqttHost, "broker.example");
+    a.mqttBridge = true;
+    std::string y = settingsToYaml(a, kMap);
+    TEST_ASSERT_NOT_NULL(strstr(y.c_str(), "bridge: true"));
+    settingsDefaults(b, 1);
+    char err[96] = "";
+    TEST_ASSERT_TRUE_MESSAGE(settingsFromYaml(y.c_str(), b, kMap, err, sizeof err), err);
+    TEST_ASSERT_TRUE(b.mqttBridge);
+    settingsDefaults(b, 1);
+    TEST_ASSERT_FALSE(settingsFromYaml("mqtt:\n  bridge: maybe\n", b, kMap, err, sizeof err));
+    TEST_ASSERT_NOT_NULL(strstr(err, "bridge"));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_yaml_round_trip);
@@ -226,5 +243,6 @@ int main() {
     RUN_TEST(test_sender_filter_roundtrip);
     RUN_TEST(test_sender_filter_bad_value);
     RUN_TEST(test_global_monitor_yaml);
+    RUN_TEST(test_yaml_bridge_round_trip);
     return UNITY_END();
 }

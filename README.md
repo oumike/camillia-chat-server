@@ -18,6 +18,7 @@ Camillia chat server
 | Elecrow CrowPanel Advance 5.0" | `crowpanel-50` | `camillia-chat-server-crowpanel-50-<tag>.bin` |
 | LilyGo T-Display P4 + SX1262 | `p4-amoled-sx1262` | `camillia-chat-server-p4-amoled-sx1262-<tag>.bin` |
 | LilyGo T-Display P4 + LR2021 | `p4-amoled-lr2021` | `camillia-chat-server-p4-amoled-lr2021-<tag>.bin` |
+| M5Stack CardputerZero + Cap LoRa-1262 | none (Linux app, `linux/`) | `camillia-chat-server-cardputer-zero-<tag>_arm64.deb` |
 
 The expansion and V4-R8 builds use the TFT with touch; the plain board uses its
 OLED. The V4-R8 build is untested on hardware.
@@ -40,6 +41,30 @@ The P4's ESP32-C6 needs ESP-Hosted firmware for WiFi; camillia-mt's
 
 Flash the factory image once over USB (`flash.sh`). After that, updates can
 come over the air.
+
+### CardputerZero
+
+On the CardputerZero the chat server is a Linux app, started from the
+launcher, not a firmware image. Install the release `.deb` on the device:
+
+```
+sudo apt-get install -y ./camillia-chat-server-cardputer-zero-<tag>_arm64.deb
+```
+
+Build it with `linux/build.sh --deb` (Docker, Debian trixie arm64), which
+writes `dist/camillia-chat-server-cardputer-zero-<VERSION>_arm64.deb`. The
+sources are the same `src/`, compiled against camillia-mt's Linux shims
+(`linux/VENDORED.md`); the board lives in `src/boards/cardputer_zero/`.
+
+The keypad drives the status pages: Space, Enter or Right for the next page,
+Left for the previous one, Esc to quit to the launcher. The device's own WiFi
+settings apply (there is no config access point), and other apps may hold port
+80, so the web config listens on port 18766 by default: the footer shows
+`<ip>:<port>`. Press P to change the port; Enter saves it and restarts the app.
+State (settings, stored messages, node keys) lives in
+`~/.config/camillia-chat-server`, or `$CS_HOME`; the last run's log is
+`app.log` there. There is no battery reading and no OTA: updates come as new
+`.deb` packages. Untested on hardware.
 
 ## DM commands
 
@@ -109,6 +134,27 @@ every node the server has heard a name or public key from as JSON
 (Unix time once the clock is set, and seconds ago) and its public key. Node
 information is export only.
 
+## MQTT bridge
+
+With **MQTT bridge** on (MQTT card, or `mqtt.bridge: true` in the YAML config;
+off by default, needs MQTT enabled) the server also links its LoRa mesh to the
+MQTT broker it already uses for storage, the way a Meshtastic node with MQTT
+uplink and downlink does:
+
+- **Uplink:** every packet heard over LoRa on a monitored channel, any port, is
+  published still encrypted to `<root>/2/e/<channel>/!<server id>`. DMs are
+  published to `<root>/2/e/PKI/!<server id>`. Packets the sender marked not OK
+  for MQTT, packets that came from MQTT and the server's own packets are not.
+- **Downlink:** packets the broker carries on a monitored channel are put on
+  the air unchanged, flagged as via MQTT, with at most 3 hops. DMs go out only
+  when their recipient has been heard over LoRa. Packets the server already
+  heard or sent are not repeated, and downlink uses at most 10% airtime (less
+  where the region's duty cycle is lower).
+
+Storage works as before. The Status page shows packets bridged each way, the
+duplicates skipped and the packets dropped for airtime. Discovery and Global
+are never bridged.
+
 ## Global monitoring
 
 Global is camillia-mt's internet chat channel. The server can keep a copy of
@@ -137,15 +183,16 @@ reports `product=cs`, 20 channel slots, the presets this radio can run and the
 logo box. `cfg set ...`, `cfg channels clear` / `cfg set channel` and
 `cfg logo begin` / `data` / `end` stage changes. `cfg commit` saves them,
 clears every channel's history and restarts, and `cfg abort` drops them. `role`
-is refused, and `oktomqtt` is accepted and ignored, since the server never
-publishes.
+is refused, and `oktomqtt` is accepted and ignored: the server has no packets
+of its own to publish. `cfg set mqtt ... bridge=0|1` turns the MQTT bridge on
+or off.
 
 The same USB console also takes `yaml-export` and `yaml-import`, which carry the
 whole configuration as YAML.
 
 ## OTA updates
 
-The web config's **Firmware** tab checks for and installs new stable
+(ESP32 boards only; the CardputerZero updates by `.deb`.) The web config's **Firmware** tab checks for and installs new stable
 releases, from `http://ota.camillia.sumat.org/cs-firmware` (a proxy for this
 repo's GitHub releases). The device checks 20 seconds after joining WiFi and
 then once a day. With **Install updates automatically** on (`ota.autoInstall`

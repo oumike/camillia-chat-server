@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Chat Server
+Comment=camillia store-and-forward chat server on the LoRa cap
+Exec=/usr/share/APPLaunch/bin/camillia-chat-server-launch
+Icon=@ICON@
+Terminal=false

@@ -20,6 +20,21 @@ void test_format_age() {
 void test_format_uptime() {
     up(45, "45s"); up(720, "12m"); up(18180, "5h 3m"); up(273600, "3d 4h");
 }
+static void req(const char *name, uint32_t done, uint32_t total, const char *want) {
+    char b[64]; requestLine(name, done, total, b, sizeof b); TEST_ASSERT_EQUAL_STRING(want, b);
+}
+void test_request_line() {
+    req("Rhino", 0x7, 0x3FF, "Rhino  3/10 channels processed");
+    req("Rhino", 0x0, 0x1, "Rhino  0/1 channel processed");
+    req("Rhino", 0x0, 0x0, "Rhino  starting");
+    req("Rhino", 0x100, 0x3, "Rhino  0/2 channels processed");   // done bits outside total don't count
+}
+void test_request_line_fits_cap() {
+    char b[8]; memset(b, 'x', sizeof b);
+    requestLine("Rhino Flavius", 0x7, 0x3FF, b, 6);
+    TEST_ASSERT_EQUAL_STRING("Rhino", b);
+    TEST_ASSERT_EQUAL_CHAR('x', b[6]);
+}
 void test_one_line_replaces_newlines() {
     char o[32]; oneLine("a\nb\r\nc", o, sizeof o);
     TEST_ASSERT_EQUAL_STRING("a b  c", o);
@@ -53,6 +68,8 @@ void test_one_line_fits() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_format_age);
+    RUN_TEST(test_request_line);
+    RUN_TEST(test_request_line_fits_cap);
     RUN_TEST(test_format_uptime);
     RUN_TEST(test_one_line_replaces_newlines);
     RUN_TEST(test_one_line_cuts_with_ellipsis);

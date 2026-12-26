@@ -92,6 +92,10 @@ static bool pagerPrimeLoRaRail(bool invertDirSense) {
 #include "hal/tdisplay_p4_io.h"
 #endif
 
+#if defined(DEVICE_CARDPUTER_ZERO)
+#include "hal/linux_board.h"
+#endif
+
 volatile bool MeshRadio::_rxFlag = false;
 MeshRadio Radio;
 static constexpr bool kVerboseRadioIo = false;
@@ -171,13 +175,14 @@ struct RxHealth {
     uint32_t crcErr;      // arrived, failed CRC — heard but damaged
     uint32_t badLen;      // IRQ with a length no packet can have
     uint32_t readErr;     // the buffer read itself failed
+    uint32_t noCrc;       // header said the frame carries no CRC: dropped
     uint32_t wrapped;     // LR11x0 only: packets whose tail wrapped the RX ring
 };
 RxHealth sRx = {};
 } // namespace
 
 void MeshRadio::logRxHealth(const char *why) {
-    Serial.printf("[radio] rx health (%s): irq=%lu ok=%lu crcErr=%lu badLen=%lu readErr=%lu"
+    Serial.printf("[radio] rx health (%s): irq=%lu ok=%lu crcErr=%lu badLen=%lu readErr=%lu noCrc=%lu"
 #if MESH_RADIO_IS_LR11XX
                   " wrapped=%lu"
 #endif
@@ -185,7 +190,7 @@ void MeshRadio::logRxHealth(const char *why) {
                   why ? why : "-",
                   (unsigned long)sRx.irqs, (unsigned long)sRx.good,
                   (unsigned long)sRx.crcErr, (unsigned long)sRx.badLen,
-                  (unsigned long)sRx.readErr
+                  (unsigned long)sRx.readErr, (unsigned long)sRx.noCrc
 #if MESH_RADIO_IS_LR11XX
                   , (unsigned long)sRx.wrapped
 #endif
@@ -302,6 +307,16 @@ bool MeshRadio::init(uint8_t txPower, bool rxBoostedGain) {
         ioexp.digitalWrite(0, true);
         Serial.println("[radio] enabled Cardputer Cap LoRa-1262 IO expander");
     }
+#elif defined(DEVICE_CARDPUTER_ZERO)
+    if (!linuxCapPowerOn() || !linuxCapArmRfSwitch()) {
+        Serial.println("[radio] CardputerZero cap bring-up failed");
+        return false;
+    }
+    Serial.println("[radio] enabled CardputerZero Cap LoRa-1262 power and RF switch");
+    if (!_hal.claimRadioLines(LORA_RST, LORA_DIO1, LORA_BUSY)) {
+        Serial.println("[radio] CardputerZero GPIO unavailable; radio disabled. Check for other LoRa apps or stale GPIO exports.");
+        return false;
+    }
 #endif
 
 #if (LORA_FEM_POWER_PIN >= 0)
@@ -348,6 +363,8 @@ bool MeshRadio::init(uint8_t txPower, bool rxBoostedGain) {
             Serial.println("[radio] target=tdeck (expected pins: CS9 DIO1=45 RST17 BUSY13)");
 #elif defined(DEVICE_TDECK_PRO)
             Serial.println("[radio] target=tdeck-pro (expected pins: CS3 DIO1=5 RST4 BUSY6 EN46)");
+#elif defined(DEVICE_CARDPUTER_ZERO)
+            Serial.println("[radio] target=cardputer-zero (spidev0.1, DIO1=23 RST=26 BUSY=22; cap power via ext_5v_out)");
 #elif defined(DEVICE_CARDPUTER_LORA_HAT)
             Serial.println("[radio] target=cardputer-cap (board IO expander must be enabled before SX1262 init)");
 #elif defined(DEVICE_HELTEC_V4_EXPANSION)
@@ -600,6 +617,19 @@ bool MeshRadio::pollRx(MeshPacket &pkt) {
     if (!_rxFlag) return false;
     _rxFlag = false;
     sRx.irqs++;
+
+    // Every Meshtastic sender sets the payload CRC, so a frame whose header says
+    // it has none is noise that decoded as a header; without a CRC nothing caught
+    // its damage. Dropped as 2.8.4 does (meshtastic/firmware#12790).
+    bool hasCrc = true;
+    if (_radio.getLoRaRxHeaderInfo(nullptr, &hasCrc) == RADIOLIB_ERR_NONE && !hasCrc) {
+        sRx.noCrc++;
+#if MESH_RADIO_IS_LR11XX
+        _radio.standby();
+#endif
+        _armRx();
+        return false;
+    }
 
     uint8_t buf[256];
 #if MESH_RADIO_IS_LR11XX

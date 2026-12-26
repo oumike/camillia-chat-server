@@ -50,6 +50,7 @@ struct Settings {
     uint16_t   msgsPerChannel;       // v8: messages kept per channel (10-1000)
     uint8_t    senderFilter;         // v9: SenderFilter
     bool       globalMonitor;        // v10: listen to camillia-mt's Global channel
+    bool       mqttBridge;           // v11: bridge LoRa and the MQTT broker both ways
 };
 
 // The NVS layout of versions 4-6, frozen: 10 channel slots. Never edit it; it is
@@ -103,6 +104,11 @@ constexpr size_t SETTINGS_V9_END = offsetof(Settings, senderFilter) + sizeof(uin
 constexpr size_t SETTINGS_V9_BLOB_LEN =
     (SETTINGS_V9_END + alignof(Settings) - 1) / alignof(Settings) * alignof(Settings);
 
+// Version 10 is the current layout up to globalMonitor.
+constexpr size_t SETTINGS_V10_END = offsetof(Settings, globalMonitor) + sizeof(bool);
+constexpr size_t SETTINGS_V10_BLOB_LEN =
+    (SETTINGS_V10_END + alignof(Settings) - 1) / alignof(Settings) * alignof(Settings);
+
 void settingsDefaults(Settings &s, uint32_t nodeId);
 
 // Message stores in use: the configured channels, then Global's when it is
@@ -116,8 +122,8 @@ bool settingsValidate(const Settings &s, char *err, size_t errCap);
 bool parseKeyBase64(const char *in, uint8_t key[32], uint8_t &len);
 void formatKeyBase64(const uint8_t *key, uint8_t len, char *out, size_t cap);
 
-// Rebuild Settings from a stored NVS blob (pure). Version 10 is the current layout;
-// 9 predates globalMonitor; 8 predates senderFilter; 7 predates msgsPerChannel; 4-6 had 10 channel slots and predate later fields
+// Rebuild Settings from a stored NVS blob (pure). Version 11 is the current layout;
+// 10 predates mqttBridge; 9 predates globalMonitor; 8 predates senderFilter; 7 predates msgsPerChannel; 4-6 had 10 channel slots and predate later fields
 // (v4: display, v5: OTA). Missing fields take their defaults.
 bool settingsFromBlob(const uint8_t *blob, size_t len, uint8_t ver, Settings &out);
 

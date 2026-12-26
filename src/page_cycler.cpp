@@ -1,6 +1,6 @@
 #include "page_cycler.h"
 
-static constexpr int kPages = 3;
+static constexpr int kPages = 4;
 
 void PageCycler::begin(const CyclerConfig &cfg, uint32_t nowMs) {
     _cfg = cfg;
@@ -35,11 +35,18 @@ void PageCycler::tick(uint32_t nowMs, bool onExternalPower) {
     updateLevel(nowMs);
 }
 
-void PageCycler::tap(uint32_t nowMs) {
+void PageCycler::tap(uint32_t nowMs) { step(nowMs, 1); }
+void PageCycler::back(uint32_t nowMs) { step(nowMs, kPages - 1); }
+void PageCycler::wake(uint32_t nowMs) {
+    _dim = false;
+    step(nowMs, 0);
+}
+
+void PageCycler::step(uint32_t nowMs, int by) {
     if (_dim) {
         _dim = false;
     } else {
-        _page = (_page + 1) % kPages;
+        _page = (_page + by) % kPages;
     }
     _pageSince = nowMs;
     _wakeSince = nowMs;

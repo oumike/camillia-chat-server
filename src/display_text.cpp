@@ -49,3 +49,13 @@ void oneLine(const char *in, char *out, size_t cap) {
     if (ellipsis) { memcpy(out + n, "\xE2\x80\xA6", 3); n += 3; }
     out[n] = 0;
 }
+
+void requestLine(const char *name, uint32_t doneMask, uint32_t totalMask, char *out, size_t cap) {
+    if (!cap) return;
+    if (!totalMask) {
+        snprintf(out, cap, "%s  starting", name);
+        return;
+    }
+    const int total = __builtin_popcount(totalMask), done = __builtin_popcount(doneMask & totalMask);
+    snprintf(out, cap, "%s  %d/%d channel%s processed", name, done, total, total == 1 ? "" : "s");
+}

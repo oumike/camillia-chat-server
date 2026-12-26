@@ -3,11 +3,15 @@
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <string.h>
+#include <time.h>
+#include "bridge_rules.h"
 
 static const Settings *s_cfg = nullptr;
 static WiFiClient      s_net;
 static PubSubClient    s_mqtt(s_net);
 static std::function<void(const MeshPacket &)> s_onPacket;
+static DownlinkFn s_onDownlink = nullptr;
+static uint32_t s_myNodeId = 0;
 static char     s_clientId[32];
 static uint32_t s_nextTryMs = 0;
 static uint32_t s_backoffMs = 5000;
@@ -26,6 +30,7 @@ static void onMessage(char *topic, uint8_t *payload, unsigned int len) {
         s_undecodable++;
         return;
     }
+    if (s_onDownlink && s_cfg->mqttBridge && cipherLen) s_onDownlink(pkt.hdr, cipher, cipherLen, chan, topicGateway(topic));
     if (pkt.hdr.channel == 0 || cipherLen == 0) { s_pki++; return; }   // PKI / empty: not channel traffic
 
     uint8_t plain[256];
@@ -51,6 +56,7 @@ static void onMessage(char *topic, uint8_t *payload, unsigned int len) {
 void mqttBegin(const Settings &s, uint32_t myNodeId, std::function<void(const MeshPacket &)> onPacket) {
     s_cfg = &s;
     s_onPacket = onPacket;
+    s_myNodeId = myNodeId;
     snprintf(s_clientId, sizeof s_clientId, "camillia-cs-%08x", (unsigned)myNodeId);
     if (!s.mqttEnabled) return;
     s_mqtt.setServer(s.mqttHost, s.mqttPort);
@@ -78,6 +84,28 @@ static void connect(uint32_t nowMs) {
         bool sub = s_mqtt.subscribe(topic);
         Serial.printf("[cs] mqtt subscribe %s %s\n", topic, sub ? "ok" : "FAILED");
     }
+    if (s_cfg->mqttBridge) {
+        char topic[128];
+        snprintf(topic, sizeof topic, "%s/2/e/PKI/#", s_cfg->mqttRoot);
+        bool sub = s_mqtt.subscribe(topic);
+        Serial.printf("[cs] mqtt subscribe %s %s\n", topic, sub ? "ok" : "FAILED");
+    }
+}
+
+void mqttSetDownlink(DownlinkFn fn) { s_onDownlink = fn; }
+
+bool mqttPublishEnvelope(const MeshHdr &hdr, const uint8_t *cipher, size_t len, float snr, int32_t rssi,
+                         const char *chanName) {
+    if (!s_cfg || !s_cfg->mqttEnabled || !s_cfg->mqttBridge || !s_mqtt.connected()) return false;
+    char topic[128], gw[12];
+    bridgeTopic(s_cfg->mqttRoot, chanName, s_myNodeId, topic, sizeof topic);
+    snprintf(gw, sizeof gw, "!%08x", (unsigned)s_myNodeId);
+    time_t now = time(nullptr);
+    uint32_t rxTime = now > 1700000000 ? (uint32_t)now : 0;
+    uint8_t env[512];
+    size_t n = encodeServiceEnvelope(hdr, cipher, len, snr, rssi, rxTime, chanName, gw, env, sizeof env);
+    if (!n) return false;
+    return s_mqtt.publish(topic, env, n);
 }
 
 void mqttLoop(uint32_t nowMs) {

@@ -16,6 +16,14 @@ using PeerKeyFn = const uint8_t *(*)(uint32_t nodeId);
 using NoKeyFn   = void (*)(uint32_t nodeId);
 void radioSetPeerKeys(PeerKeyFn keyFor, NoKeyFn onNoKey);
 bool radioPoll(MeshPacket &pkt);
+// Called for every frame the radio receives, before radioPoll filters out what
+// this node cannot read: the MQTT bridge publishes some of those too.
+using HeardFn = void (*)(const MeshPacket &pkt);
+void radioSetHeard(HeardFn fn);
+// Put a frame on the air unchanged: hdr as given, cipher as received.
+bool radioSendRaw(const MeshHdr &hdr, const uint8_t *cipher, size_t len);
+// Store slot 0..chanCount-1 whose channel key has this hash, or -2.
+int slotForHash(uint8_t hash);
 // chanSlot -1 = discovery channel. hopLimit is both hop_limit and hop_start.
 bool radioSend(uint32_t to, int chanSlot, uint8_t hopLimit, uint32_t portnum,
                const uint8_t *payload, size_t len);

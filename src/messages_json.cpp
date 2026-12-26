@@ -1,5 +1,6 @@
 #include "messages_json.h"
 #include <stdio.h>
+#include <string.h>
 
 namespace {
 
@@ -36,10 +37,15 @@ void escaped(Out &o, const char *s, size_t len) {
 
 }  // namespace
 
-size_t messageJson(const StoredMsg &m, uint32_t ageSec, char *out, size_t cap) {
+size_t messageJson(const StoredMsg &m, uint32_t ageSec, char *out, size_t cap,
+                   const char *name) {
     Out o{out, cap};
     o.fmt("{\"seq\":%lu", m.seq);
     o.fmt(",\"from\":\"!%08lx\"", m.from);
+    if (name && name[0]) {
+        o.str(",\"name\":");
+        escaped(o, name, strlen(name));
+    }
     o.fmt(",\"rxUnix\":%lu", m.rxUnix);
     if (ageSec == 0xFFFFFFFF) o.str(",\"ageSec\":null");
     else o.fmt(",\"ageSec\":%lu", ageSec);
