@@ -23,6 +23,7 @@ const char kByPath[] = "/dev/input/by-path/platform-3f804000.i2c-event";
 constexpr uint32_t kRetryMs = 3000;
 
 int      s_fd = -1;
+bool     s_escDown = false;
 bool     s_tried = false;
 uint32_t s_lastTryMs = 0;
 
@@ -91,9 +92,11 @@ bool czeroTakeKey(CzKeyEvent &k) {
             if (n < 0 && errno == ENODEV) {
                 ::close(s_fd);
                 s_fd = -1;
+                s_escDown = false;
             }
             return false;
         }
+        if (ev.type == EV_KEY && ev.code == KEY_ESC) s_escDown = ev.value != 0;
         if (ev.type != EV_KEY || ev.value != 1) continue;   // presses only, no repeats
         char digit = 0;
         const CzKey key = map(ev.code, digit);
@@ -103,3 +106,5 @@ bool czeroTakeKey(CzKeyEvent &k) {
         return true;
     }
 }
+
+bool czeroEscDown() { return s_escDown; }
